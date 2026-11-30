@@ -26,8 +26,10 @@ def test_linux_falls_back_to_python_module(monkeypatch, tmp_path):
     monkeypatch.setattr(autostart.sys, "platform", "linux")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(autostart.shutil, "which", lambda _: None)
+    # A Linux-style path: the real sys.executable on a Windows runner contains backslashes.
+    monkeypatch.setattr(autostart.sys, "executable", "/usr/bin/python3")
     target = Path(autostart.install())
-    assert f"{autostart.sys.executable} -m polisher run" in target.read_text()
+    assert "Exec=/usr/bin/python3 -m polisher run" in target.read_text()
 
 
 def test_frozen_build_starts_itself(monkeypatch, tmp_path):
