@@ -22,7 +22,7 @@ The same shortcuts are used on Windows, macOS and Linux and can be changed in th
 2. Press **`Ctrl+Alt+M`** and pick an action. Arrow keys, a digit, or typing to filter all
    work. Actions with options (Polish → light/medium/hard, Rephrase → tone, Translate →
    language) open a second step, where you can also type your own value, e.g. a language
-   that is not listed.
+   that is not listed. **Esc**, **Backspace** or the back arrow return to the previous step.
 3. **Review** the suggestions:
 
    | Key | In the review window |
@@ -32,7 +32,7 @@ The same shortcuts are used on Windows, macOS and Linux and can be changed in th
    | `Ctrl+D` (`⌘D`) | Toggle between showing the changes and an **editable** clean text |
    | `Ctrl+R` (`⌘R`) | **Regenerate** suggestions |
    | `Ctrl+Shift+C` | **Copy** the result instead of pasting it |
-   | `Esc` | Cancel, keep the original |
+   | `Esc` | Cancel, keep the original (the **Back** button returns to the menu) |
 
 ## Install
 

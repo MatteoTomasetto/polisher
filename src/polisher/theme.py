@@ -25,6 +25,9 @@ class Palette:
     ok: str
     error: str
     select_bg: str   # text selection in editors
+    sel: str         # selected menu row (accent-tinted)
+    tile: str        # icon tiles, keycaps, secondary buttons
+    subtle: str      # least important text (descriptions)
 
 
 DARK = Palette(
@@ -34,6 +37,7 @@ DARK = Palette(
     accent_hover="#9bbaff",
     del_fg="#ffb3bc", del_bg="#4b2731", ins_fg="#a8ebc0", ins_bg="#1f4231",
     ok="#7fdb9c", error="#ff8f8f", select_bg="#3d5683",
+    sel="#28344f", tile="#2a303d", subtle="#7d8696",
 )
 
 LIGHT = Palette(
@@ -43,6 +47,7 @@ LIGHT = Palette(
     accent_hover="#2a56c4",
     del_fg="#a1203a", del_bg="#fde3e7", ins_fg="#136338", ins_bg="#d9f4e3",
     ok="#178a4a", error="#c8283c", select_bg="#c9d9ff",
+    sel="#e8effe", tile="#eef1f6", subtle="#8a93a3",
 )
 
 

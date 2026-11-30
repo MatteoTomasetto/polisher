@@ -11,7 +11,7 @@ from .config import Config
 from .engine import Engine, EngineError
 from .history import History
 from .hotkeys import Hotkeys
-from .menu import CUSTOM_PROMPT, REGENERATE, SWITCH_MODEL, Copy, Item
+from .menu import BACK, CUSTOM_PROMPT, REGENERATE, SWITCH_MODEL, Copy, Item
 from .modes import Mode
 
 _BUSY_LABELS = {
@@ -118,16 +118,15 @@ class App:
     def _pick_choice(self, mode, pos) -> str | None:
         last = self._last_choice.get(mode.key) or mode.default()
         start = mode.choices.index(last) if last in mode.choices else 0
-        choice = self.ui.pick(
-            f"{mode.label} · {mode.choice_label}",
-            [Item(c, c) for c in mode.choices], pos, start=start, allow_custom=True,
-        )
-        if choice:
+        items = [Item(c, c[:1].upper() + c[1:], description=mode.describe(c)) for c in mode.choices]
+        choice = self.ui.pick(mode.label.capitalize(), items, pos, start=start, allow_custom=True,
+                              subtitle=mode.choice_label.capitalize(), back=True)
+        if choice and choice is not BACK:
             self._last_choice[mode.key] = choice
         return choice
 
-    def _pick_model(self, pos) -> bool:
-        """Model switcher. Returns True if the user picked something."""
+    def _pick_model(self, pos):
+        """Model switcher. Returns True if a model was picked, BACK, or None (dismissed)."""
         discovered: dict[str, list[str]] = {}
         for name in self.cfg.usable_providers():
             if self.cfg.providers[name].get("kind", name) == "ollama":
@@ -136,12 +135,12 @@ class App:
                 except Exception:
                     pass
         choices = self.cfg.model_choices(discovered)
-        multi = len({p for p, _ in choices}) > 1
-        items = [Item(f"{p}\t{m}", m, hint=(p if multi else "")) for p, m in choices]
-        picked = self.ui.pick("Model", items, pos, allow_custom=True,
-                              subtitle="or type a model id")
-        if not picked:
-            return False
+        current = (self.cfg.provider, self.cfg.model)
+        items = [Item(f"{p}\t{m}", m, description=p, checked=(p, m) == current) for p, m in choices]
+        picked = self.ui.pick("Change model", items, pos, allow_custom=True,
+                              subtitle="or type a model id", back=True)
+        if picked is None or picked is BACK:
+            return picked
         provider, _, model = picked.partition("\t")
         if not model:  # free text: a model id for the current provider
             provider, model = self.cfg.provider, picked.strip()
@@ -150,24 +149,66 @@ class App:
         return True
 
     def _menu_items(self) -> list[Item]:
-        items = [Item(k, m.label.capitalize(), submenu=bool(m.choices))
-                 for k, m in self.cfg.modes.items()]
-        items.append(Item(CUSTOM_PROMPT, "Custom instruction", separator=True))
-        items.append(Item(SWITCH_MODEL, "Change model", submenu=True))
+        from .ui_icons import mode_icon
+
+        items = [Item(k, m.label.capitalize(), submenu=bool(m.choices), description=m.description,
+                      icon=mode_icon(k)) for k, m in self.cfg.modes.items()]
+        items.append(Item(CUSTOM_PROMPT, "Custom instruction", separator=True,
+                          description="Tell the model what to do", icon="pencil"))
+        items.append(Item(SWITCH_MODEL, "Change model", submenu=True,
+                          description="Choose the model", icon="chip"))
         return items
 
-    def _ask_custom_prompt(self, pos) -> str | None:
+    def _ask_custom_prompt(self, pos):
+        """The instruction text, BACK, or None."""
         recent = [p for p in state.load().get("recent_prompts", []) if isinstance(p, str)]
         try:
-            prompt = self.ui.ask_prompt(pos, recent=recent)
+            prompt = self.ui.ask_prompt(pos, recent=recent, back=True)
         except TypeError:  # older/fake UIs
             prompt = self.ui.ask_prompt(pos)
+        if prompt is BACK:
+            return BACK
         if prompt and prompt.strip():
             data = state.load()
             data["recent_prompts"] = [prompt.strip()] + [p for p in recent if p != prompt.strip()][:7]
             state.save(data)
             return prompt.strip()
         return None
+
+    def _menu_flow(self, pos, window):
+        """Main menu and its submenus, where every step can go back.
+
+        Returns (mode, choice, settings), or None if the user dismissed the menu.
+        """
+        while True:
+            settings = self.cfg.settings_for(window)
+            picked = self.ui.pick("Polisher", self._menu_items(), pos)
+            if picked is None or picked is BACK:
+                return None
+            if picked == SWITCH_MODEL:
+                if self._pick_model(pos) is None:
+                    return None
+                continue  # back to the main menu, with the new model
+            if picked == CUSTOM_PROMPT:
+                prompt = self._ask_custom_prompt(pos)
+                if prompt is BACK:
+                    continue
+                if prompt is None:
+                    return None
+                # A one-off instruction is a complete editing action, not a tone/choice.
+                # Keep it as a first-class Mode so it follows the exact same engine,
+                # preview, error-reporting and paste path as built-in actions.
+                return Mode(key="custom_prompt", label="custom instruction", prompt=prompt,
+                            suggestions=1), None, settings
+            mode = self.cfg.modes[picked]
+            if not mode.choices:
+                return mode, None, settings
+            choice = self._pick_choice(mode, pos)
+            if choice is BACK:
+                continue
+            if choice is None:
+                return None
+            return mode, choice, settings
 
     def _model_for(self, settings: dict) -> str:
         """The model that will actually run (a per-app profile may pick another provider)."""
@@ -193,32 +234,12 @@ class App:
 
             pos = self.ui.pointer()
             self._last_popup_pos = pos
-            choice = None
             if menu:
                 focus_moved = True
-                while True:
-                    picked = self.ui.pick("Polisher", self._menu_items(), pos)
-                    if picked != SWITCH_MODEL:
-                        break
-                    self._pick_model(pos)  # then show the main menu again
-                    settings = self.cfg.settings_for(window)
-                if picked is None:
+                picked_menu = self._menu_flow(pos, window)
+                if picked_menu is None:
                     return
-                if picked == CUSTOM_PROMPT:
-                    prompt = self._ask_custom_prompt(pos)
-                    if prompt is None:
-                        return
-                    # A one-off instruction is a complete editing action, not a tone/choice.
-                    # Keep it as a first-class Mode so it follows the exact same engine,
-                    # preview, error-reporting and paste path as built-in actions.
-                    mode = Mode(key="custom_prompt", label="custom instruction",
-                                prompt=prompt, suggestions=1)
-                else:
-                    mode = self.cfg.modes[picked]
-                    if mode.choices:
-                        choice = self._pick_choice(mode, pos)
-                        if choice is None:
-                            return
+                mode, choice, settings = picked_menu
                 count, preview = None, settings.get("preview", True)
             else:
                 mode = self.cfg.modes[mode_key or settings["default_mode"]]
@@ -226,17 +247,24 @@ class App:
                 count = settings.get("quick_suggestions", 1)
                 preview = settings.get("quick_preview", False)
 
-            label = f"{mode.label} · {choice}" if choice else mode.label
             while True:
+                label = mode.label.capitalize() + (f" · {choice[:1].upper()}{choice[1:]}" if choice else "")
                 options = self._run_engine(text, mode, settings, choice, count, pos)
                 if not preview:
                     chosen = options[0]
                     break
                 focus_moved = True
                 try:
-                    chosen = self.ui.review(text, options, label.capitalize())
-                except TypeError:  # older/fake UIs without the model argument
+                    chosen = self.ui.review(text, options, label, back=menu)
+                except TypeError:  # older/fake UIs without the back argument
                     chosen = self.ui.review(text, options, label)
+                if chosen is BACK:  # back to the menu to pick another action
+                    picked_menu = self._menu_flow(pos, window)
+                    if picked_menu is None:
+                        self._show_status("Cancelled — original text kept", pos)
+                        return
+                    mode, choice, settings = picked_menu
+                    continue
                 if chosen is not REGENERATE:
                     break
 

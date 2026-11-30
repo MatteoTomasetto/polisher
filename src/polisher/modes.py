@@ -23,6 +23,11 @@ class Mode:
     choices: tuple[str, ...] = ()
     choice_label: str = ""
     default_choice: str = ""
+    description: str = ""
+    choice_descriptions: tuple[tuple[str, str], ...] = ()
+
+    def describe(self, choice: str) -> str:
+        return dict(self.choice_descriptions).get(choice, "")
 
     def default(self) -> str:
         return self.default_choice or (self.choices[0] if self.choices else "")
@@ -51,6 +56,12 @@ BUILTIN_MODES: dict[str, dict] = {
         "choices": ["light", "medium", "hard"],
         "choice_label": "intensity",
         "default_choice": "medium",
+        "description": "Fix and improve the writing",
+        "choice_descriptions": {
+            "light": "Grammar, spelling and punctuation",
+            "medium": "Clearer wording and better flow",
+            "hard": "A thorough rewrite",
+        },
     },
     "rephrase": {
         "label": "rephrase",
@@ -62,6 +73,7 @@ BUILTIN_MODES: dict[str, dict] = {
                     "empathetic"],
         "choice_label": "tone",
         "default_choice": "neutral",
+        "description": "Same meaning, different words",
     },
     "translate": {
         "label": "translate",
@@ -74,6 +86,7 @@ BUILTIN_MODES: dict[str, dict] = {
         "choice_label": "language",
         "default_choice": "english",
         "suggestions": 1,
+        "description": "Into another language",
     },
     "compress": {
         "label": "compress",
@@ -82,6 +95,7 @@ BUILTIN_MODES: dict[str, dict] = {
             "clearly fewer words. Cut filler, repetition and wordy phrasing. Do not change "
             "the meaning."
         ),
+        "description": "Say it in fewer words",
     },
     "expand": {
         "label": "expand",
@@ -91,6 +105,7 @@ BUILTIN_MODES: dict[str, dict] = {
             "Keep the original content and tone. Do not invent specific facts, numbers, "
             "names or citations."
         ),
+        "description": "Add detail or explanation",
     },
     "synonym": {
         "label": "synonym",
@@ -100,6 +115,7 @@ BUILTIN_MODES: dict[str, dict] = {
             "selection, not a list. Keep capitalisation and inflection (tense, number)."
         ),
         "suggestions": 5,
+        "description": "Alternatives for a word or phrase",
     },
 }
 
@@ -124,4 +140,8 @@ def mode_from_dict(key: str, data: dict) -> Mode:
         choices=choices,
         choice_label=str(data.get("choice_label", "choose" if choices else "")),
         default_choice=default,
+        description=str(data.get("description", "")),
+        choice_descriptions=tuple(
+            (clean_choice(k), str(v)) for k, v in dict(data.get("choice_descriptions") or {}).items()
+        ),
     )

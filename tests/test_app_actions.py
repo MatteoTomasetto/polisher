@@ -5,7 +5,7 @@ import polisher.app as app_module
 from polisher.activewin import WindowInfo, parse_xdotool
 from polisher.app import App
 from polisher.config import load_config
-from polisher.menu import REGENERATE, SWITCH_MODEL, Copy
+from polisher.menu import BACK, CUSTOM_PROMPT, REGENERATE, SWITCH_MODEL, Copy
 from polisher.theme import DARK, LIGHT, palette
 
 
@@ -108,7 +108,7 @@ def test_model_switch_from_menu_then_action(env):
     app._process(None, True)
     assert (app.cfg.provider, app.cfg.model) == ("anthropic", "claude-sonnet-5-5")
     assert "anthropic" in engine.forgotten
-    assert ui.menus[0][0] == "Polisher" and ui.menus[1][0] == "Model" and ui.menus[2][0] == "Polisher"
+    assert ui.menus[0][0] == "Polisher" and ui.menus[1][0] == "Change model" and ui.menus[2][0] == "Polisher"
 
 
 def test_paste_unavailable_keeps_result_on_clipboard(env, monkeypatch):
@@ -141,3 +141,37 @@ def test_parse_xdotool_single_call_output():
 
 def test_palette_setting():
     assert palette("light") is LIGHT and palette("dark") is DARK
+
+
+def test_back_from_a_submenu_returns_to_the_main_menu(env):
+    writes, _ = env
+    ui = FakeUI(picks=["polish", BACK, "compress"], reviews=["done"])
+    make(ui)._process(None, True)
+    assert [m[0] for m in ui.menus] == ["Polisher", "Polish", "Polisher"]
+    assert ui.menus[1][2]["back"] is True
+    assert "PASTE:done" in writes
+
+
+def test_back_from_custom_instruction(env):
+    class PromptUI(FakeUI):
+        def ask_prompt(self, pos, **kw):
+            return BACK
+
+    ui = PromptUI(picks=[CUSTOM_PROMPT, "compress"], reviews=["ok"])
+    make(ui)._process(None, True)
+    assert [m[0] for m in ui.menus] == ["Polisher", "Polisher"]
+
+
+def test_back_from_review_picks_another_action(env):
+    writes, _ = env
+    engine = CountingEngine()
+    ui = FakeUI(picks=["compress", "expand"], reviews=[BACK, "expanded"])
+    make(ui, engine)._process(None, True)
+    assert engine.calls == 2 and "PASTE:expanded" in writes
+
+
+def test_menu_rows_have_descriptions_and_no_model_names(env):
+    app = make(FakeUI())
+    items = app._menu_items()
+    assert all(i.description for i in items)
+    assert not any(app.cfg.model in (i.label + i.hint + i.description) for i in items)

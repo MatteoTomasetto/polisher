@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polisher"
-version = "0.2.0"
+version = "0.3.0"
 description = "Select text anywhere, press a hotkey, and let an LLM polish, rephrase or find synonyms for it."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ dependencies = [
   "anthropic>=2.0",
   "pystray>=0.19",
   "Pillow>=10",
+  "python-xlib>=0.33; sys_platform == 'linux'",  # borderless, focusable popups on X11
 ]
 
 [project.optional-dependencies]

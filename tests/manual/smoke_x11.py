@@ -28,12 +28,12 @@ shown = threading.Event()
 _orig_grab = UI._grab_focus
 
 
-def _spy(win, grab=True):
+def _spy(self, win, grab=True):
     shown.set()
-    _orig_grab(win, grab)
+    _orig_grab(self, win, grab)
 
 
-UI._grab_focus = staticmethod(_spy)
+UI._grab_focus = _spy
 
 
 def wait_window():
@@ -63,6 +63,16 @@ results = {}
 def editor_text():
     with open(OUT, encoding="utf-8") as fh:
         return fh.read()
+
+
+def click_last_row():
+    """Click the last row of the focused popup (rows end just above the footer)."""
+    win = subprocess.run(["xdotool", "getwindowfocus"], capture_output=True, text=True).stdout.strip()
+    geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", win],
+                         capture_output=True, text=True).stdout
+    size = dict(line.split("=", 1) for line in geo.split())
+    subprocess.run(["xdotool", "mousemove", "--window", win, str(int(size["WIDTH"]) // 2),
+                    str(int(size["HEIGHT"]) - 63), "click", "1"], check=True)
 
 
 def reset(content):
@@ -101,6 +111,15 @@ def scenario():
                                  key("Return"), wait_window(), key("Return")),
         menu=True, content="switch")
     results["active model"] = app.cfg.model
+    # back navigation: open Polish, go back with Backspace, pick Compress instead
+    run("back", lambda: (wait_window(), type_("pol"), key("Return"), wait_window(),
+                         key("BackSpace"), wait_window(), type_("comp"), key("Return"),
+                         wait_window(), key("Return")),
+        menu=True, content="back test")
+    # a single mouse click on a row must work right away (no click-to-focus first)
+    run("click", lambda: (wait_window(), type_("pol"), key("Return"), wait_window(),
+                          click_last_row(), wait_window(), key("Return")),
+        menu=True, content="click test")
     editor.terminate()
     ui.quit()
 
@@ -117,6 +136,8 @@ expected = {
     "cancel": "keep me",
     "switch model": "[compress] switch",
     "active model": "llama3.1",
+    "back": "[compress] back test",
+    "click": "[polish:hard] click test",
 }
 for name, value in results.items():
     mark = "ok  " if expected.get(name) == value else "FAIL"
