@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 import time
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, paths
+from . import __version__, autostart, paths
 from .config import ConfigError, load_config, read_toml, validate_preset
-from . import autostart
 
 
 def _load():
@@ -21,6 +21,11 @@ def _load():
 
 
 def cmd_run(args) -> None:
+    from . import instance
+
+    if instance.is_running():
+        print("Polisher is already running. Use `polisher quit` to stop it.")
+        return
     cfg = _load()
     try:
         from .ui import UI
@@ -28,14 +33,93 @@ def cmd_run(args) -> None:
         sys.exit("Tkinter is missing. On Debian/Ubuntu: sudo apt install python3-tk")
     from .app import App
 
-    app = App(cfg, UI())
+    ui = UI(theme=str(cfg.general.get("theme", "auto")))
+    app = App(cfg, ui)
+
+    def on_command(command: str) -> None:
+        if command == "quit":
+            ui.quit()
+        elif command == "menu":
+            app.trigger(menu=True)
+        elif command == "quick":
+            app.trigger()
+        elif command.startswith("mode:"):
+            key = command[5:]
+            if key in cfg.modes:
+                app.trigger(mode_key=key)
+
+    server = instance.Server(on_command)
+    server.start()
+    tray = None
+    if cfg.general.get("tray", True) and not args.no_tray:
+        from .tray import Tray
+
+        tray = Tray(app, ui)
+        tray.start()
+
     h = cfg.hotkeys
-    print(f"Polisher {__version__} is running. Provider: {cfg.general['provider']}")
-    print(f"  {h.get('polish') or '(off)':<14} {cfg.general['default_mode']} the selection, one result, replaced right away")
-    print(f"  {h.get('menu') or '(off)':<14} open the menu with every mode")
+    print(f"Polisher {__version__} is running with {cfg.provider} · {cfg.model}")
+    print(f"  {h.get('polish') or '(off)':<14} {cfg.general['default_mode']} the selection, replaced right away")
+    print(f"  {h.get('menu') or '(off)':<14} open the menu (all actions, model switcher)")
     print("To undo a replacement use the app's own undo (Ctrl+Z, or Cmd+Z on macOS).")
-    print("Press Ctrl+C here to quit.")
-    app.run()
+    print("Quit from the tray icon, with `polisher quit`, or Ctrl+C here.")
+    try:
+        app.run()
+    finally:
+        server.stop()
+        if tray is not None:
+            tray.stop()
+    # Exit right away: background threads of the keyboard hook and tray libraries can delay
+    # interpreter shutdown or print errors while it tears their X11/AppKit handles down.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
+def cmd_trigger(args) -> None:
+    from . import instance
+
+    command = f"mode:{args.action}" if args.action not in instance.COMMANDS else args.action
+    reply = instance.send(command)
+    if reply is None:
+        sys.exit("Polisher is not running. Start it with `polisher` first.")
+    if reply != "ok":
+        sys.exit(f"Polisher replied: {reply}")
+
+
+def cmd_quit(args) -> None:
+    from . import instance
+
+    print("Polisher stopped." if instance.send("quit") else "Polisher is not running.")
+
+
+def cmd_model(args) -> None:
+    from . import state
+
+    cfg = _load()
+    if args.reset:
+        state.forget_model()
+        cfg = _load()
+        print(f"Using the model from config.toml: {cfg.provider} · {cfg.model}")
+    elif args.model:
+        provider, model = (args.model.split(":", 1) if ":" in args.model and
+                           args.model.split(":", 1)[0] in cfg.providers
+                           else (cfg.provider, args.model))
+        cfg.select_model(provider, model)
+        print(f"Now using {provider} · {model}")
+    else:
+        print(f"Current: {cfg.provider} · {cfg.model}\n")
+        for provider, model in cfg.model_choices():
+            mark = "*" if (provider, model) == (cfg.provider, cfg.model) else " "
+            print(f" {mark} {provider}:{model}")
+        print("\nSwitch with `polisher model PROVIDER:MODEL` (or just MODEL for the current "
+              "provider),\nor from the menu / tray icon. `polisher model --reset` returns to config.toml.")
+        return
+    from . import instance
+
+    if instance.is_running():
+        print("Restart Polisher (`polisher quit`, then `polisher`) or switch from its menu "
+              "to apply this to the running app.")
 
 
 def cmd_init(args) -> None:
@@ -51,7 +135,7 @@ def cmd_init(args) -> None:
         try:
             entry = autostart.install()
             print(f"Enabled automatic startup: {entry}")
-            print("Polisher will start in the background at your next desktop login.")
+            print("Polisher will start in the background at your next login.")
         except RuntimeError as exc:
             print(f"Automatic startup not configured: {exc}")
 
@@ -150,6 +234,10 @@ def cmd_presets(args) -> None:
 
 
 def cmd_doctor(args) -> None:
+
+    from . import clipboard, instance
+    from .providers import has_key, needs_key
+
     ok = lambda flag: "ok  " if flag else "FAIL"  # noqa: E731
     print(f"Polisher {__version__} on {sys.platform}, Python {sys.version.split()[0]}")
     try:
@@ -170,29 +258,42 @@ def cmd_doctor(args) -> None:
     except Exception as exc:
         print(f"[{ok(False)}] pynput: {str(exc).splitlines()[-1]}")
     if sys.platform.startswith("linux"):
-        import os
-
-        if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
-            print("[WARN] Wayland session: global hotkeys and key simulation are restricted. Use an X11 session.")
-        print(f"[{ok(bool(shutil.which('xdotool')))}] xdotool (per-app profiles)")
+        if clipboard.is_wayland():
+            print("[WARN] Wayland session: apps cannot register global hotkeys. Bind these "
+                  "commands to shortcuts in your desktop settings instead:")
+            print("         polisher trigger quick    and    polisher trigger menu")
+            tools = [t for t in ("wtype", "ydotool", "wl-paste") if shutil.which(t)]
+            print(f"[{ok(bool(tools))}] Wayland helpers: {', '.join(tools) or 'none'} "
+                  "(install wl-clipboard, plus wtype or ydotool for automatic paste)")
+        else:
+            print(f"[{ok(bool(shutil.which('xdotool')))}] xdotool (per-app profiles, refocusing)")
     if sys.platform == "darwin":
-        print("[INFO] macOS: grant Accessibility permission to your terminal in System Settings > Privacy & Security.")
+        print("[INFO] macOS: allow Polisher (or your terminal) under System Settings > Privacy & "
+              "Security > Accessibility and Input Monitoring.")
+    print(f"[INFO] {'running' if instance.is_running() else 'not running'}")
     try:
         cfg = load_config()
     except ConfigError as exc:
         print(f"[{ok(False)}] config: {exc}")
         return
     print(f"[{ok(True)}] config ({paths.config_file()} {'found' if paths.config_file().exists() else 'not found, using defaults'})")
-    name = cfg.general["provider"]
-    pcfg = cfg.providers[name]
-    needs_key = name == "anthropic" or ("api.openai.com" in pcfg.get("base_url", ""))
-    if needs_key:
-        import os
-
-        has_key = bool(pcfg.get("api_key") or os.environ.get(pcfg.get("api_key_env", ""), ""))
-        print(f"[{ok(has_key)}] API key for '{name}' ({pcfg.get('api_key_env')})")
+    name, pcfg = cfg.provider, cfg.providers[cfg.provider]
+    print(f"[INFO] provider '{name}', model '{cfg.model}'")
+    if needs_key(name, pcfg):
+        print(f"[{ok(has_key(pcfg))}] API key for '{name}' "
+              f"({'api_key in config' if pcfg.get('api_key') else pcfg.get('api_key_env')})")
     else:
-        print(f"[INFO] provider '{name}' at {pcfg.get('base_url')} (no key needed)")
+        print(f"[INFO] '{name}' at {pcfg.get('base_url')} (no key needed)")
+    if args.ping:
+        from .engine import Engine, EngineError
+
+        try:
+            started = time.monotonic()
+            Engine(cfg).run("This sentence need fixing.", cfg.modes["polish"], dict(cfg.general),
+                            choice="light", n=1)
+            print(f"[{ok(True)}] model answered in {time.monotonic() - started:.1f}s")
+        except EngineError as exc:
+            print(f"[{ok(False)}] model request: {exc}")
 
 
 def cmd_autostart(args) -> None:
@@ -206,21 +307,33 @@ def cmd_autostart(args) -> None:
     else:
         print(f"Automatic startup: {'enabled' if autostart.is_installed() else 'disabled'}")
         if autostart.is_installed():
-            print(autostart.desktop_file())
+            print(autostart.location())
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="polisher", description="Polish text anywhere with an LLM.")
     parser.add_argument("--version", action="version", version=f"polisher {__version__}")
     sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("run", help="start the background app (default)").set_defaults(func=cmd_run)
+    p = sub.add_parser("run", help="start the background app (default)")
+    p.add_argument("--no-tray", action="store_true", help="do not show the tray icon")
+    p.set_defaults(func=cmd_run)
+    p = sub.add_parser("trigger", help="act on the selection in the running app (bind to a desktop shortcut)")
+    p.add_argument("action", nargs="?", default="menu", help="menu (default), quick, or a mode name such as translate")
+    p.set_defaults(func=cmd_trigger)
+    sub.add_parser("quit", help="stop the running app").set_defaults(func=cmd_quit)
+    p = sub.add_parser("model", help="show or switch the model")
+    p.add_argument("model", nargs="?", help="PROVIDER:MODEL or MODEL (for the current provider)")
+    p.add_argument("--reset", action="store_true", help="go back to the model set in config.toml")
+    p.set_defaults(func=cmd_model)
     p = sub.add_parser("init", help="write a commented config file")
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-autostart", action="store_true", help="do not enable automatic startup")
     p.set_defaults(func=cmd_init)
     sub.add_parser("config-path", help="print the config file location").set_defaults(func=cmd_config_path)
     sub.add_parser("modes", help="list available modes").set_defaults(func=cmd_modes)
-    sub.add_parser("doctor", help="check that everything needed is installed").set_defaults(func=cmd_doctor)
+    p = sub.add_parser("doctor", help="check that everything needed is installed")
+    p.add_argument("--ping", action="store_true", help="also send a tiny test request to the model")
+    p.set_defaults(func=cmd_doctor)
     p = sub.add_parser("test", help="run a mode on some text without the GUI")
     p.add_argument("text", nargs="?", help="text to edit (reads stdin if omitted)")
     p.add_argument("--mode", default="polish")
@@ -242,4 +355,11 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_autostart)
 
     args = parser.parse_args(argv)
-    (args.func if args.cmd else cmd_run)(args)
+    if not args.cmd:
+        args = parser.parse_args(["run", *(argv or [])])
+    args.func(args)
+
+
+def gui_main() -> None:
+    """Entry point without a console window (polisherw / the Windows Start-up entry)."""
+    main(["run"])

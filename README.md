@@ -1,104 +1,82 @@
 # Polisher
 
-Polisher is a small desktop utility for editing selected text with an LLM. Select text in an application, press a global hotkey, choose an action, and Polisher pastes the result back into the original application. It is designed for browsers, email clients, Word processors, IDEs, terminals and scientific-writing tools such as Overleaf.
+Select text in any application, press a hotkey, and let an LLM **polish**, **rephrase**,
+**translate**, **compress** or **expand** it. The result is pasted back in place, so it works
+in browsers, email clients, Word, Overleaf, IDEs and terminals alike. Your app's undo
+(`Ctrl+Z` / `Cmd+Z`) reverts a replacement.
 
-## Hotkeys
+Polisher runs in the background with an icon in the system tray (Windows, Linux) or menu bar
+(macOS), and works with OpenRouter (free models), Anthropic Claude, OpenAI, any
+OpenAI-compatible server, and local models through Ollama.
+
+## Quick start
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Alt+P` | Run **medium polish** immediately (one result, no preview by default). |
-| `Ctrl+Alt+M` | Open the action menu. |
+| `Ctrl+Alt+P` | **Polish** the selection (medium intensity), replaced right away. |
+| `Ctrl+Alt+M` | Open the **menu**: every action, a custom instruction, and the model switcher. |
 
-The menu workflow is: **choose an action → choose its option (for example Polish → light / medium / hard) → review the result → Replace**. Press `Esc` to cancel at any stage. In the review window, use `1`, `2`, `3` to switch between suggestions, `Enter` or **Replace** to apply, and `Esc` to keep the original. Your application's undo command (`Ctrl+Z` or `Cmd+Z`) undoes the replacement.
+The same shortcuts are used on Windows, macOS and Linux and can be changed in the config.
 
-The popup and review panel use a readable system UI font, with larger, regular-weight text and clear spacing. Insertions and deletions are highlighted with contrasting colors without making the text bold. The review panel is centered on screen. Status and error messages appear near the mouse pointer. A successful replacement displays “text replaced”; an unchanged result displays “no changes suggested”; errors include a reason rather than silently leaving the selection untouched.
+1. **Select** some text.
+2. Press **`Ctrl+Alt+M`** and pick an action. Arrow keys, a digit, or typing to filter all
+   work. Actions with options (Polish → light/medium/hard, Rephrase → tone, Translate →
+   language) open a second step, where you can also type your own value, e.g. a language
+   that is not listed.
+3. **Review** the suggestions:
 
-## Actions
+   | Key | In the review window |
+   | --- | --- |
+   | `Enter` | Replace the selection with this version |
+   | `1`–`3` | Switch between suggestions |
+   | `Ctrl+D` (`⌘D`) | Toggle between showing the changes and an **editable** clean text |
+   | `Ctrl+R` (`⌘R`) | **Regenerate** suggestions |
+   | `Ctrl+Shift+C` | **Copy** the result instead of pasting it |
+   | `Esc` | Cancel, keep the original |
 
-- **Polish** — choose light, medium or hard intensity.
-  - Light: grammar, spelling and punctuation with minimal wording changes.
-  - Medium: noticeably improve vocabulary, clarity, sentence structure and flow.
-  - Hard: substantially rewrite and restructure while preserving meaning and technical details.
-- **Rephrase** — choose a tone (neutral, formal, casual, friendly, confident, persuasive, empathetic or academic).
-- **Translate** — choose a target language.
-- **Compress** — express the same ideas in fewer words.
-- **Expand** — add helpful explanation or detail without inventing facts.
-- **Synonym** — suggest replacements for a selected word or phrase.
-- **Custom prompt** — enter a one-off instruction describing exactly how the selected text should be edited.
+## Install
 
-The `Ctrl+Alt+P` shortcut always uses medium polish. The menu exposes the three intensity choices, the other built-in actions and **Custom prompt**. In the custom prompt window, enter a multi-line instruction and press `Ctrl+Enter` or **Apply**.
+### Standalone app (no Python required)
 
-## Requirements
+Download the file for your system from the
+[Releases page](https://github.com/MatteoTomasetto/polisher/releases):
 
-- Python 3.11 or newer.
-- An LLM provider: OpenRouter, OpenAI, Anthropic, an OpenAI-compatible server, or Ollama.
-- **Linux:** X11 is the best-supported desktop session. Install `python3-tk`, `xclip` and `xdotool` (`sudo apt install python3-tk xclip xdotool`). Wayland restricts global keyboard hooks and simulated clipboard shortcuts; behavior varies by compositor and desktop environment.
-- **macOS:** global shortcuts and copy/paste are supported through `pynput` and the system clipboard. Grant Polisher (or the terminal used to launch it) **Accessibility** and **Input Monitoring** permissions in System Settings → Privacy & Security. The first run may require logging out/in or restarting the app after granting permissions.
-- **Windows:** global shortcuts use a low-level keyboard hook and text transfer uses the Windows clipboard. No extra system packages are normally required. Some elevated/admin applications may not accept simulated paste from a non-elevated Polisher process; run both at the same privilege level if needed.
+- **Windows:** `Polisher-windows-x64.zip`. Unzip anywhere (e.g. `%LOCALAPPDATA%\Polisher`) and
+  run `Polisher.exe`. No console window appears; Polisher lives in the tray.
+- **macOS:** `Polisher-macos-arm64.zip` (Apple silicon) or `Polisher-macos-x64.zip` (Intel).
+  Unzip and move `Polisher.app` to Applications. The app is not notarised yet, so the first
+  time **right-click → Open** (or run `xattr -dr com.apple.quarantine /Applications/Polisher.app`).
+  Then grant the permissions below.
+- **Linux:** `Polisher-linux-x64.tar.gz`. Extract and run `Polisher/polisher`. Install
+  `xclip` and `xdotool` (`sudo apt install xclip xdotool`).
 
-The core selection → hotkey → rewrite → paste workflow is implemented for all three operating systems, but desktop focus/permission behavior differs. Linux/X11 is the primary tested target; Windows and macOS should be smoke-tested on the specific machine. **Automatic login startup is currently installed only on Linux/XDG desktops**; on Windows/macOS, launch Polisher manually or add it to the operating system's Login Items/Startup Apps.
+The bundled executable accepts the same commands as `polisher` below
+(e.g. `Polisher.exe doctor`, `Polisher.app/Contents/MacOS/Polisher model`).
 
-## Install and automatic startup
-
-From a source checkout:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\\Scripts\\activate
-python -m pip install --upgrade pip
-python -m pip install -e .
-```
-
-For development and tests:
+### With Python (3.11+)
 
 ```bash
-python -m pip install -e ".[dev]"
-pytest
+pipx install git+https://github.com/MatteoTomasetto/polisher
 ```
 
-On Ubuntu/Debian, install the desktop dependencies:
+`pip install` into a virtual environment works too. On Debian/Ubuntu first run
+`sudo apt install python3-tk xclip xdotool`.
+
+### First run
 
 ```bash
-sudo apt install python3-tk xclip xdotool
+polisher init     # write the config file and start Polisher at every login
+polisher          # start it now
 ```
 
-After installing the package (or upgrading to a version with autostart support), run init:
+`polisher init` registers start-at-login on all three systems: an XDG autostart entry on
+Linux, a per-user `Run` registry entry on Windows, and a LaunchAgent on macOS. Toggle it
+from the tray icon or with `polisher autostart install|remove|status`.
 
-```bash
-polisher init
-```
+## Choosing a provider and model
 
-On Linux, `polisher init` creates the default configuration **and registers Polisher
-for automatic startup at your next desktop login**. It writes a standard XDG
-`.desktop` entry under `~/.config/autostart/` (or `$XDG_CONFIG_HOME/autostart/`).
-You do not need to keep a terminal open. To start it immediately in the current
-session, run `polisher` once; after that, future desktop logins start it automatically.
-On Windows and macOS, `polisher init` creates the config but does not currently
-register an OS startup task; use Startup Apps or Login Items if you want it to
-launch automatically.
-
-Manage this behavior at any time:
-
-```bash
-polisher autostart status    # check whether login startup is enabled
-polisher autostart install   # enable it
-polisher autostart remove    # disable it
-```
-
-To create the configuration without registering automatic startup, use
-`polisher init --no-autostart`. Running `polisher init` again is safe: it keeps your existing configuration and ensures the startup entry is installed. Automatic desktop startup is currently implemented
-for Linux/XDG desktops. On other operating systems, start Polisher manually.
-
-## Configure a provider
-
-Start by creating the configuration file:
-
-```bash
-polisher init
-polisher config-path
-```
-
-The default provider is OpenRouter's free-model router. Create an API key at [openrouter.ai/keys](https://openrouter.ai/keys), then add it to the `[providers.openrouter]` section of the file printed by `polisher config-path`:
+Open the configuration with **tray icon → Open configuration** (or `polisher config-path`)
+and add an API key. The default provider is OpenRouter's free-model router:
 
 ```toml
 [general]
@@ -108,178 +86,203 @@ provider = "openrouter"
 kind = "openai"
 model = "openrouter/free"
 base_url = "https://openrouter.ai/api/v1"
-api_key = "sk-or-v1-YOUR-KEY"
+api_key = "sk-or-v1-YOUR-KEY"      # or set OPENROUTER_API_KEY
 ```
 
-Keep `config.toml` private; do not commit or share your API key. Alternatively, set `OPENROUTER_API_KEY` in the environment of the process that launches Polisher. If you start Polisher from a desktop launcher, it may not inherit variables exported in a terminal, so putting the key in the config file is often simpler.
+**Switching models** does not require editing the file. Use any of:
 
-`openrouter/free` dynamically routes to an available free model. The exact model can change, and free models can have rate limits or temporary availability issues. A 401 error means the key was rejected; verify it, replace it if revoked, and restart Polisher after changing configuration.
+- **Menu → Model** (`Ctrl+Alt+M`, then choose *Model*). It lists the models of every provider
+  you have a key for, every model you have pulled in Ollama, and accepts any model ID you type.
+- **Tray icon → Model**.
+- `polisher model` to list the choices, `polisher model anthropic:claude-sonnet-5-5` to switch,
+  and `polisher model --reset` to go back to the config file.
 
-### OpenAI (paid API; ChatGPT subscription is separate)
+Your choice is remembered across restarts. If you later change `provider`/`model` in
+`config.toml`, the file wins again.
 
-1. Create an API key in the [OpenAI API platform](https://platform.openai.com/api-keys).
-2. Check that API billing is enabled for your API account. A ChatGPT Plus/Pro subscription does **not** include API credits.
-3. In the file printed by `polisher config-path`, set:
+<details>
+<summary><b>Anthropic Claude</b> (paid API, billed separately from Claude.ai plans)</summary>
 
-```toml
-[general]
-provider = "openai"
-
-[providers.openai]
-model = "gpt-4.1-mini"       # change to any model enabled for your API account
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"
-# Or put api_key = "sk-..." here (less secure; keep the file private)
-```
-
-Then either set `OPENAI_API_KEY` in the environment **before launching Polisher**, or put the key directly in the provider section. The environment-variable route is preferable for security, but desktop launchers do not always inherit variables exported by a terminal. On Linux/macOS, for a temporary terminal session use `export OPENAI_API_KEY="sk-..."`; in PowerShell use `$env:OPENAI_API_KEY="sk-..."`.
-
-### Anthropic Claude (paid API; separate from Claude.ai plans)
-
-1. Create an API key in the [Anthropic Console](https://console.anthropic.com/).
-2. Ensure API billing/credits are enabled. A Claude.ai Pro/Team subscription is separate from API usage.
-3. Configure the provider (the Anthropic Messages API is used directly):
+Create a key in the [Anthropic Console](https://console.anthropic.com/), then:
 
 ```toml
 [general]
 provider = "anthropic"
 
 [providers.anthropic]
-model = "claude-haiku-4-5-20251001"  # fast/low-cost example; choose an active model
+model = "claude-haiku-5-5"   # fastest and cheapest; claude-sonnet-5-5 / claude-opus-5-5 for harder rewrites
 api_key_env = "ANTHROPIC_API_KEY"
-# Or put api_key = "sk-ant-..." here (less secure; keep the file private)
+# api_key = "sk-ant-..."     # alternatively, in this (private) file
+# effort = "low"             # default; raise to "medium" for deeper rewrites at some latency cost
 ```
 
-Set `ANTHROPIC_API_KEY` in the environment before launching Polisher, or put the key in `config.toml`. Check Anthropic's [current model list and lifecycle](https://docs.anthropic.com/en/docs/about-claude/models) before selecting a model: model IDs can change and retired IDs will fail.
+Polisher uses the official `anthropic` SDK and asks current models for **low effort**, which
+keeps edits fast. For Claude Opus 5.5 and Sonnet 5.5 it also enables Anthropic's server-side
+fallback: if the model declines a request, a fallback model completes it in the same call.
+Disable this with `fallbacks = false`. See Anthropic's
+[model list](https://docs.anthropic.com/en/docs/about-claude/models) for current IDs.
+</details>
 
-### Ollama (local, no API key)
-
-Install [Ollama](https://ollama.com), download a model (for example `ollama pull llama3.1`), then set:
+<details>
+<summary><b>OpenAI</b> (paid API; a ChatGPT subscription does not include API credits)</summary>
 
 ```toml
 [general]
-provider = "ollama"
+provider = "openai"
 
-[providers.ollama]
-model = "llama3.1"
-base_url = "http://localhost:11434"
+[providers.openai]
+model = "gpt-4.1-mini"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
 ```
 
-Ollama keeps the selected text on your machine, assuming the model is served locally. For a hosted OpenAI-compatible endpoint, configure its `base_url`, `model`, and optional API key under a provider section with `kind = "openai"`.
+Any OpenAI-compatible server (LM Studio, vLLM, a hosted gateway) works with its own
+section: `kind = "openai"`, `base_url`, `model` and an optional key.
+</details>
 
-### Which provider should I choose?
+<details>
+<summary><b>Ollama</b> (local and private, no API key)</summary>
 
-- **OpenRouter:** easiest way to try hosted models; free model availability and limits vary.
-- **OpenAI:** direct access to OpenAI models, with usage billed to the API account.
-- **Anthropic:** direct Claude API access, billed separately from Claude.ai subscriptions.
-- **Ollama:** local/private, no per-request API bill; speed and quality depend on your hardware and model.
+Install [Ollama](https://ollama.com), pull a model (`ollama pull llama3.1`), and set
+`provider = "ollama"`. Your text never leaves your machine. Polisher keeps the model loaded
+between requests (`keep_alive = "30m"`) and loads it when you press the hotkey, so the first
+edit is not slowed down by a cold start.
+</details>
 
-API keys are secrets. Prefer environment variables or a private config file, never commit `config.toml`, and rotate a key if it is exposed. Provider pricing and model availability can change; consult the official provider pages before choosing a model.
+API keys are secrets: prefer environment variables or keep `config.toml` private. Desktop
+launchers do not always inherit variables exported in a terminal, so putting the key in the
+config file is often simpler.
 
-## Configuration reference
+## Platform notes
 
-The main settings are in `config.toml`:
+**Windows.** Shortcuts use a low-level keyboard hook, so `Ctrl+Alt+P` never reaches the
+application underneath. Applications running as administrator only accept pastes from an
+elevated Polisher.
+
+**macOS.** Allow Polisher (or the terminal you start it from) under **System Settings → Privacy
+& Security → Accessibility** and **Input Monitoring**, then restart it. macOS also asks once
+for permission to control *System Events*, which Polisher uses to find the frontmost app.
+
+**Linux (X11).** Fully supported. `xclip` provides the clipboard and `xdotool` refocuses the
+original window and enables per-app profiles.
+
+**Linux (Wayland).** Compositors do not let applications register global hotkeys, so
+bind Polisher to shortcuts in your desktop settings instead (GNOME: *Settings → Keyboard →
+Custom Shortcuts*; KDE: *Shortcuts → Custom*):
+
+```bash
+polisher trigger quick      # e.g. on Ctrl+Alt+P
+polisher trigger menu       # e.g. on Ctrl+Alt+M
+polisher trigger translate  # any mode by name
+```
+
+Install `wl-clipboard`. For automatic pasting also install `wtype` (Sway, Hyprland and other
+wlroots desktops) or `ydotool` (any compositor). Without them Polisher reads the highlighted
+text directly and leaves the result on the clipboard ("press Ctrl+V to paste").
+
+## Configuration
 
 ```toml
 [general]
 provider = "openrouter"
-quick_suggestions = 1       # number of results for Ctrl+Alt+P
-quick_preview = false       # true shows a review window for the quick shortcut
-suggestions = 3             # number of suggestions in the menu workflow
-preview = true               # show the review window after menu actions
+default_mode = "polish"     # what the quick hotkey runs
+quick_suggestions = 1       # results for the quick hotkey...
+quick_preview = false       # ...replaced right away (true: show the review window)
+suggestions = 3             # suggestions in the menu workflow
+preview = true              # review window after menu actions
 latex_aware = "auto"        # auto | always | never
-history = true
+history = true              # local log of originals (polisher history)
+theme = "auto"              # auto (follow the OS) | light | dark
+tray = true                 # tray / menu-bar icon
 
 [hotkeys]
-polish = "ctrl+alt+p"
+polish = "ctrl+alt+p"       # "" disables a shortcut
 menu = "ctrl+alt+m"
 ```
 
-Per-application profiles can change settings based on the active window title or process name. For example, to always protect LaTeX in Overleaf:
+**Per-application profiles** override any `[general]` setting based on the window title or
+process name, the first match winning. Overleaf and `.tex` windows already get
+`latex_aware = "always"`.
 
 ```toml
 [[profiles]]
-name = "Overleaf"
-match_title = "Overleaf"
-latex_aware = "always"
+name = "Terminal"
+match_app = "gnome-terminal|WindowsTerminal|iTerm"
+provider = "ollama"
 ```
 
-## LaTeX support
+**Custom modes** need only a prompt; add a hotkey to skip the menu:
 
-When LaTeX-aware mode is enabled, commands, math, environments, citations, references and comments are temporarily hidden from the model and restored afterwards. If a suggestion drops a protected token, Polisher rejects that suggestion and retries rather than risking a damaged formula or command. Overleaf and `.tex` windows are detected automatically.
-
-## Presets
-
-Presets add reusable modes and per-app profiles. They cannot configure providers, API keys or destination URLs.
-
-```bash
-polisher presets list
-polisher presets add presets/academic-writing.toml
-polisher modes
+```toml
+[modes.casual_email]
+label = "Casual email"
+prompt = "Rewrite as a friendly, concise email. Keep every fact."
+hotkey = "ctrl+alt+e"
 ```
 
-The repository includes example presets for academic writing, email and translation.
+For one-off requests use **Custom instruction…** in the menu; your recent instructions are
+offered as one-click chips.
 
-## Troubleshooting
+**LaTeX.** Commands, math, environments, citations, references and comments are replaced by
+placeholders before the text reaches the model and restored afterwards. A suggestion that
+drops a placeholder is rejected and retried, so formulas cannot be damaged.
 
-Run the diagnostic command first:
-
-```bash
-polisher doctor
-```
-
-Test the provider without the global hotkey or GUI:
-
-```bash
-polisher test "This sentence need to be improved." --mode polish --choice medium
-```
-
-Useful checks:
-
-1. Confirm that text is selected before pressing the shortcut.
-2. Confirm that the provider key is configured in the same user account that launches Polisher.
-3. On Linux, use an X11 session and confirm `xclip` and `xdotool` are installed.
-4. If the menu opens but the replacement does not appear, check whether the review window is waiting for **Replace** or `Enter`.
-5. Check the message displayed beside the popup. Polisher reports provider errors, cancellation and unchanged suggestions there.
-6. Use the application's undo shortcut if a replacement lands incorrectly.
+**Presets** add reusable modes and profiles (never providers, keys or URLs):
+`polisher presets add presets/academic-writing.toml`. Examples for academic writing, email
+and translation are in `presets/`.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `polisher` or `polisher run` | Start the background app. |
-| `polisher init` | Create the default configuration and enable Linux login startup. |
-| `polisher autostart status/install/remove` | Check, enable or disable automatic startup. |
-| `polisher config-path` | Print the configuration path. |
-| `polisher doctor` | Check Python dependencies, clipboard, hotkeys and configuration. |
-| `polisher test "text" --mode polish --choice hard` | Test a mode from the terminal. |
-| `polisher modes` | List available modes and choices. |
-| `polisher history` | Show recent local edits. |
-| `polisher history --restore ID` | Copy the original text of an edit back to the clipboard. |
-| `polisher history --clear` | Clear local history. |
+| `polisher` / `polisher run` | Start the background app (`--no-tray` to hide the icon). |
+| `polisher quit` | Stop the running app. |
+| `polisher trigger [menu\|quick\|MODE]` | Act on the selection in the running app (for desktop shortcuts). |
+| `polisher model [PROVIDER:MODEL] [--reset]` | Show or switch the model. |
+| `polisher init` | Create the config and enable start at login (`--no-autostart` to skip). |
+| `polisher autostart [status\|install\|remove]` | Manage start at login. |
+| `polisher doctor [--ping]` | Check dependencies, permissions, configuration and API key; `--ping` sends a test request. |
+| `polisher test "text" --mode polish --choice hard` | Run a mode from the terminal. |
+| `polisher modes` | List modes and their choices. |
+| `polisher history [--restore ID] [--clear]` | Show recent edits, copy an original back, or clear the log. |
+| `polisher config-path` | Print the config file location. |
+
+## Troubleshooting
+
+Run `polisher doctor --ping` first. It checks the clipboard, keyboard hooks, permissions,
+config and API key, then times a real request.
+
+- **Nothing happens:** check that text is selected and that Polisher is running (tray icon,
+  or `polisher doctor`). Only one instance runs at a time.
+- **An error popup appears:** it states the reason (rejected key, unknown model, timeout…).
+  A 401 means the key was rejected.
+- **The result is not pasted:** use **Copy** in the review window and paste manually. On Wayland
+  see the platform notes above.
+- **A replacement landed in the wrong place:** undo with `Ctrl+Z` / `Cmd+Z`.
+  `polisher history --restore ID` copies any earlier original back to the clipboard.
 
 ## Privacy
 
-Selected text is sent to the provider configured by the user. Hosted providers process that text according to their own terms and privacy policies. Use Ollama for local processing. Edit history is stored locally; set `history = false` to disable it.
+Selected text is sent only to the provider you configure; hosted providers process it
+under their own terms. Use Ollama to keep everything local. History is stored locally
+(`history = false` disables it).
 
 ## Development
 
 ```bash
 python -m pip install -e ".[dev]"
+ruff check src tests
 pytest
 ```
 
-The tests cover prompt construction, provider parsing, retries, LaTeX protection, configuration, presets, history and hotkey matching. GUI focus and paste behavior should also be smoke-tested on the target operating system and desktop session.
+`tests/manual/smoke_x11.py` drives the real clipboard and keyboard path against a fake editor
+(run it under `xvfb-run` with a window manager such as openbox).
+
+To build the standalone app locally run `pip install -e ".[build]"`,
+`python packaging/make_icons.py`, then `pyinstaller packaging/polisher.spec`. Pushing a tag
+such as `v0.2.0` makes the `release` workflow build Windows, macOS and Linux apps and attach
+them to a GitHub release.
 
 ## License
 
 MIT
-
-
-## Interface
-
-The popup and review window use platform-native font preferences (Segoe UI on
-Windows, SF Pro/Helvetica on macOS, and Ubuntu, Cantarell or Noto Sans on Linux).
-The alternatives preview uses regular-weight body text with softer
-insertion/deletion highlights, rather than bolding every changed span. The menu
-has a clearer header, separators, selection state and spacing.

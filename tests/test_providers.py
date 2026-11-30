@@ -50,9 +50,39 @@ def test_anthropic_shape(server):
     url, seen = server
     p = make_provider("anthropic", {"model": "m", "base_url": url, "api_key": "k"})
     assert call(p) == "anthropic-ok"
-    assert seen["headers"]["x-api-key"] == "k"
+    headers = {k.lower(): v for k, v in seen["headers"].items()}
+    assert headers.get("x-api-key") == "k" or headers.get("authorization") == "Bearer k"
     assert seen["body"]["system"] == "SYS" and seen["body"]["messages"][0]["content"] == "USER"
     assert seen["body"]["max_tokens"] == 100
+    # older model: no effort; never a temperature (current models reject it)
+    assert "output_config" not in seen["body"] and "temperature" not in seen["body"]
+
+
+def test_anthropic_current_models_use_low_effort_and_room_for_thinking(server):
+    url, seen = server
+    p = make_provider("anthropic", {"model": "claude-haiku-5-5", "base_url": url, "api_key": "k"})
+    assert call(p) == "anthropic-ok"
+    assert seen["body"]["output_config"] == {"effort": "low"}
+    assert seen["body"]["max_tokens"] > 100 and "temperature" not in seen["body"]
+    assert "fallbacks" not in seen["body"]
+
+
+def test_anthropic_fallback_models_send_server_side_fallback(server):
+    url, seen = server
+    p = make_provider("anthropic", {"model": "claude-sonnet-5-5", "base_url": url, "api_key": "k"})
+    assert call(p) == "anthropic-ok"
+    headers = {k.lower(): v for k, v in seen["headers"].items()}
+    assert seen["body"]["fallbacks"] == "default"
+    assert "server-side-fallback-2026-07-01" in headers["anthropic-beta"]
+
+
+def test_client_is_reused_between_requests(server):
+    url, _ = server
+    p = make_provider("ollama", {"model": "m", "base_url": url})
+    call(p)
+    first = p._client_obj
+    call(p)
+    assert p._client_obj is first
 
 
 def test_openai_compatible_shape_and_optional_key(server):
@@ -112,7 +142,7 @@ def test_openrouter_401_explains_key_setup(monkeypatch):
     def fail(*args, **kwargs):
         raise httpx.HTTPStatusError("unauthorized", request=request, response=response)
 
-    monkeypatch.setattr(httpx, "post", fail)
+    monkeypatch.setattr(httpx.Client, "post", fail)
     p = make_provider("openrouter", {
         "kind": "openai", "model": "openrouter/free",
         "base_url": "https://openrouter.ai/api/v1", "api_key": "bad-key",

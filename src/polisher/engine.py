@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import re
-from typing import Callable
+import threading
+from collections.abc import Callable
 
 from . import latex
 from .config import Config
-from .modes import Mode, clean_choice
+from .modes import Mode
 from .providers import Provider, ProviderError, make_provider
 
 _OPTION = re.compile(r"<option>(.*?)</option>", re.DOTALL)
@@ -64,6 +65,25 @@ class Engine:
             self._providers[name] = self._factory(name, self.cfg.providers[name])
         return self._providers[name]
 
+    def provider_name(self, settings: dict) -> str:
+        return settings.get("provider", self.cfg.general["provider"])
+
+    def forget(self, name: str | None = None) -> None:
+        """Drop cached provider clients (after the model or provider was switched)."""
+        for key in [name] if name else list(self._providers):
+            provider = self._providers.pop(key, None)
+            if provider is not None and hasattr(provider, "close"):
+                provider.close()
+
+    def prewarm(self, settings: dict) -> None:
+        """Open the provider connection in the background while the user picks an action."""
+        try:
+            provider = self.provider(self.provider_name(settings))
+        except Exception:
+            return
+        if hasattr(provider, "prewarm"):
+            threading.Thread(target=provider.prewarm, daemon=True).start()
+
     def run(
         self, text: str, mode: Mode, settings: dict, *, choice: str | None = None, n: int | None = None
     ) -> list[str]:
@@ -77,7 +97,7 @@ class Engine:
         temperature = mode.temperature if mode.temperature is not None else (0.7 if n > 1 else 0.3)
         max_tokens = min(8192, max(512, len(text) // 3 * n + 256))
 
-        provider = self.provider(settings.get("provider", self.cfg.general["provider"]))
+        provider = self.provider(self.provider_name(settings))
         # Free model endpoints occasionally return an empty response or omit the
         # required option/LaTeX markers. Retry those *application-level* failures
         # rather than making the user invoke the hotkey again.

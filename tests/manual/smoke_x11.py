@@ -95,6 +95,12 @@ def scenario():
     run("digit shortcut", lambda: (wait_window(), key("5"), wait_window(), key("Return")),
         menu=True, content="word")
     run("cancel", lambda: (wait_window(), key("Escape")), menu=True, content="keep me")
+    # model switcher: menu -> model -> pick the local ollama model -> back in the menu -> compress
+    run("switch model", lambda: (wait_window(), type_("mode"), key("Return"), wait_window(),
+                                 type_("llama"), key("Return"), wait_window(), type_("comp"),
+                                 key("Return"), wait_window(), key("Return")),
+        menu=True, content="switch")
+    results["active model"] = app.cfg.model
     editor.terminate()
     ui.quit()
 
@@ -104,11 +110,13 @@ ui.root.after(90000, ui.quit)
 ui.mainloop()
 
 expected = {
-    "quick": "[polish] hello wrld",
+    "quick": "[polish:medium] hello wrld",  # the quick hotkey uses the default intensity
     "tone": "[alt:rephrase:formal] hello wrld",
     "custom language": "[translate:klingon] ciao",
     "digit shortcut": "[expand] word",
     "cancel": "keep me",
+    "switch model": "[compress] switch",
+    "active model": "llama3.1",
 }
 for name, value in results.items():
     mark = "ok  " if expected.get(name) == value else "FAIL"
