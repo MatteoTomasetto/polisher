@@ -53,23 +53,31 @@ Download the file for your system from the
 The bundled executable accepts the same commands as `polisher` below
 (e.g. `Polisher.exe doctor`, `Polisher.app/Contents/MacOS/Polisher model`).
 
-### With Python (3.11 or newer)
+### With pipx (one command)
 
-Linux (Debian/Ubuntu shown; first install the desktop tools):
+**Requires Python 3.11 or newer.** Check with `python3 --version` (`py --version` on
+Windows). Then install with:
 
 ```bash
-sudo apt install python3-tk python3-venv xclip xdotool
-git clone https://github.com/MatteoTomasetto/polisher.git ~/polisher
-python3 -m venv ~/polisher/.venv
-~/polisher/.venv/bin/pip install ~/polisher
-mkdir -p ~/.local/bin && ln -sf ~/polisher/.venv/bin/polisher ~/.local/bin/polisher
+pipx install --python python3.12 git+https://github.com/MatteoTomasetto/polisher
 ```
 
-macOS and Windows work the same way: create a virtual environment, `pip install` the
-cloned folder, and run `polisher` from the environment (`.venv\Scripts\polisher` on Windows).
-Check `python3 --version` first: Python 3.10 and older are not supported.
+Replace `python3.12` with any Python 3.11+ you have (`python3.11`, `python3.13`…; on
+Windows write just the version, e.g. `--python 3.12`). Naming it explicitly matters: without
+it pipx may pick an older default Python and the install fails with
+*"requires a different Python"*. If no Python 3.11+ is installed, add
+`--fetch-missing-python` and pipx downloads one for Polisher.
 
-To update later: `git -C ~/polisher pull && ~/polisher/.venv/bin/pip install ~/polisher`.
+One-time setup before the command above:
+
+- **Linux (Debian/Ubuntu):** `sudo apt install pipx python3-tk xclip xdotool`, then
+  `pipx ensurepath` and open a new terminal.
+- **macOS:** `brew install pipx python@3.12 python-tk@3.12`, then `pipx ensurepath`.
+- **Windows:** install Python from [python.org](https://www.python.org/downloads/) (it
+  includes everything needed), then `py -m pip install --user pipx` and `py -m pipx ensurepath`,
+  and open a new terminal.
+
+Update with `pipx upgrade polisher`; remove with `pipx uninstall polisher`.
 
 ### First run
 
