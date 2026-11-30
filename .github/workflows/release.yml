@@ -18,7 +18,7 @@ jobs:
         include:
           - os: windows-latest
             artifact: Polisher-windows-x64.zip
-          - os: macos-14            # Apple silicon
+          - os: macos-15            # Apple silicon
             artifact: Polisher-macos-arm64.zip
           - os: macos-15-intel      # Intel
             artifact: Polisher-macos-x64.zip
