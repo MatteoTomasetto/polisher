@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polisher"
-version = "0.1.0"
+version = "0.2.0"
 description = "Select text anywhere, press a hotkey, and let an LLM polish, rephrase or find synonyms for it."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,19 +13,35 @@ dependencies = [
   "pynput>=1.7.6",
   "pyperclip>=1.8.2",
   "httpx>=0.27",
+  "anthropic>=2.0",
+  "pystray>=0.19",
+  "Pillow>=10",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.6"]
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 polisher = "polisher.cli:main"
+
+[project.gui-scripts]
+# Same app without a console window (used for start-at-login on Windows).
+polisherw = "polisher.cli:gui_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-polisher = ["config.example.toml"]
+polisher = ["config.example.toml", "assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]

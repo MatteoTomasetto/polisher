@@ -1,6 +1,6 @@
+from polisher.activewin import WindowInfo
 from polisher.app import App
 from polisher.config import load_config
-from polisher.activewin import WindowInfo
 
 
 class FakeUI:
@@ -13,7 +13,7 @@ class FakeUI:
         return (100, 120)
 
     def pick(self, title, items, pos, **kwargs):
-        if title == "polisher":
+        if title.lower() == "polisher":
             return "polish"
         return "medium"
 
@@ -64,7 +64,7 @@ def test_unchanged_result_shows_feedback_and_does_not_paste(monkeypatch):
 
     app._process("polish", False)
 
-    assert any("no changes suggested" in message for message, *_ in ui.messages)
+    assert any("no changes suggested" in message.lower() for message, *_ in ui.messages)
     assert not any(item.startswith("PASTE:") for item in writes)
     assert writes[-1] == "previous"
 
@@ -87,7 +87,7 @@ def test_changed_result_is_pasted_and_reports_success(monkeypatch):
     app._process("polish", False)
 
     assert "PASTE:A polished sentence." in writes
-    assert any(message == "text replaced" for message, *_ in ui.messages)
+    assert any(message.lower() == "text replaced" for message, *_ in ui.messages)
 
 
 def test_quick_preview_true_opens_review_for_quick_hotkey(monkeypatch):

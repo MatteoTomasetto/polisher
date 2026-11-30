@@ -27,8 +27,3 @@ def similarity(old: str, new: str) -> float:
     a, b = _TOKEN.findall(old), _TOKEN.findall(new)
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
-
-def similarity(old: str, new: str) -> float:
-    """0..1, how much of the text is unchanged (used to pick the default preview style)."""
-    a, b = _TOKEN.findall(old), _TOKEN.findall(new)
-    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()

@@ -1,0 +1,76 @@
+# Builds standalone apps (no Python needed) for Windows, macOS and Linux.
+# Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0) and attaches
+# the files to a GitHub release. Can also be started by hand from the Actions tab.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: Polisher-windows-x64.zip
+          - os: macos-14            # Apple silicon
+            artifact: Polisher-macos-arm64.zip
+          - os: macos-15-intel      # Intel
+            artifact: Polisher-macos-x64.zip
+          - os: ubuntu-22.04        # older glibc = runs on more distributions
+            artifact: Polisher-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install -e ".[build]"
+          python packaging/make_icons.py
+      - name: Build
+        run: pyinstaller packaging/polisher.spec --noconfirm
+      - name: Smoke test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            dist/Polisher.app/Contents/MacOS/Polisher --version
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            dist/Polisher/Polisher.exe config-path
+          else
+            dist/Polisher/polisher --version
+          fi
+      - name: Package
+        shell: bash
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent Polisher.app "../${{ matrix.artifact }}"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "../${{ matrix.artifact }}" Polisher
+          else
+            tar czf "../${{ matrix.artifact }}" Polisher
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Polisher-*
+          generate_release_notes: true

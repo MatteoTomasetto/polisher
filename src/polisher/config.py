@@ -7,9 +7,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import paths
+from . import paths, state
 from .activewin import WindowInfo
 from .modes import BUILTIN_MODES, Mode, mode_from_dict
+from .providers import has_key, needs_key
 
 
 class ConfigError(Exception):
@@ -32,10 +33,17 @@ def _defaults() -> dict:
             "quick_preview": False,  # polish hotkey: replace right away (use your app's undo)
             "latex_aware": "auto",
             "history": True,
+            "theme": "auto",         # auto | light | dark
+            "tray": True,            # show an icon in the system tray / menu bar
         },
         "hotkeys": default_hotkeys(),
         "providers": {
-            "anthropic": {"model": "claude-haiku-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
+            "anthropic": {
+                "model": "claude-haiku-5-5",
+                # offered by the model switcher in the menu; type any other model id there
+                "models": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+                "api_key_env": "ANTHROPIC_API_KEY",
+            },
             "openrouter": {
                 "kind": "openai",
                 "model": "openrouter/free",
@@ -67,6 +75,47 @@ class Config:
     providers: dict
     modes: dict[str, Mode]
     profiles: list[dict] = field(default_factory=list)
+    # provider/model as written in config.toml, before a runtime model switch is applied
+    file_provider: str = ""
+    file_models: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def provider(self) -> str:
+        return self.general["provider"]
+
+    @property
+    def model(self) -> str:
+        return str(self.providers[self.provider].get("model", ""))
+
+    def usable_providers(self) -> list[str]:
+        """Providers that can be called: they have a key, or need none (local servers)."""
+        return [
+            name for name, pcfg in self.providers.items()
+            if name == self.provider or not needs_key(name, pcfg) or has_key(pcfg)
+        ]
+
+    def model_choices(self, discovered: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
+        """(provider, model) pairs for the model switcher, current selection first."""
+        seen: list[tuple[str, str]] = [(self.provider, self.model)]
+        for name in self.usable_providers():
+            pcfg = self.providers[name]
+            models = [pcfg.get("model", "")] + list(pcfg.get("models") or [])
+            models += (discovered or {}).get(name, [])
+            for model in models:
+                if model and (name, str(model)) not in seen:
+                    seen.append((name, str(model)))
+        return seen
+
+    def select_model(self, provider: str, model: str, *, remember: bool = True) -> None:
+        if provider not in self.providers:
+            raise ConfigError(f"provider '{provider}' is not configured")
+        self.general["provider"] = provider
+        self.providers[provider]["model"] = model
+        if remember:
+            state.remember_model(
+                provider, model, config_provider=self.file_provider,
+                config_model=self.file_models.get(self.file_provider, ""),
+            )
 
     def settings_for(self, window: WindowInfo | None) -> dict:
         """General settings with the first matching profile applied on top."""
@@ -168,10 +217,21 @@ def load_config(path: Path | None = None, *, with_presets: bool = True) -> Confi
     if general["provider"] not in cfg["providers"]:
         raise ConfigError(f"provider '{general['provider']}' is not configured")
 
-    return Config(
+    for name, pcfg in cfg["providers"].items():
+        if not isinstance(pcfg, dict) or not pcfg.get("model"):
+            raise ConfigError(f"provider '{name}' needs a model")
+
+    config = Config(
         general=general,
         hotkeys=cfg["hotkeys"],
         providers=cfg["providers"],
         modes=modes,
         profiles=profiles + copy.deepcopy(DEFAULT_PROFILES),
+        file_provider=general["provider"],
+        file_models={n: str(p.get("model", "")) for n, p in cfg["providers"].items()},
     )
+    # A model picked from the menu or tray (remembered unless config.toml changed since).
+    chosen = state.selection(config.file_provider, lambda n: config.file_models.get(n, ""))
+    if chosen and chosen[0] in config.providers:
+        config.select_model(*chosen, remember=False)
+    return config

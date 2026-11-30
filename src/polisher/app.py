@@ -5,14 +5,25 @@ import threading
 import time
 import traceback
 
-from . import clipboard
+from . import clipboard, state
 from .activewin import get_active_window, reactivate
 from .config import Config
 from .engine import Engine, EngineError
 from .history import History
 from .hotkeys import Hotkeys
+from .menu import CUSTOM_PROMPT, REGENERATE, SWITCH_MODEL, Copy, Item
 from .modes import Mode
-from .ui import Item
+
+_BUSY_LABELS = {
+    "polish": "Polishing", "rephrase": "Rephrasing", "translate": "Translating",
+    "compress": "Compressing", "expand": "Expanding", "synonym": "Finding synonyms",
+    "custom_prompt": "Applying your instruction",
+}
+
+
+def short_model(model: str) -> str:
+    """'anthropic/claude-sonnet-5-5' -> 'claude-sonnet-5-5' (for compact labels)."""
+    return model.rsplit("/", 1)[-1] if model.count("/") == 1 else model
 
 
 class App:
@@ -25,6 +36,8 @@ class App:
         self._lock = threading.Lock()
         self._last_choice: dict[str, str] = {}  # remembered per mode while the app runs
         self._last_popup_pos = (40, 40)
+        self.paused = False
+        self.on_model_change = None  # callback, set by the tray icon
 
         bindings = {
             cfg.hotkeys.get("polish", ""): lambda: self.trigger(),
@@ -37,6 +50,11 @@ class App:
 
     def run(self) -> None:
         self.hotkeys.start()
+        # Load the provider SDK and open its connection now, off the UI thread, so the
+        # first hotkey press is as fast as later ones.
+        prewarm = getattr(self.engine, "prewarm", None)
+        if prewarm:
+            prewarm(self.cfg.general)
         try:
             self.ui.mainloop()
         except KeyboardInterrupt:
@@ -44,10 +62,13 @@ class App:
         finally:
             self.hotkeys.stop()
 
+    # -- entry points -------------------------------------------------------------------
     def trigger(self, *, mode_key: str | None = None, menu: bool = False) -> None:
         """menu=False is the quick path: one result, pasted straight away."""
+        if self.paused:
+            return
         if not self._lock.acquire(blocking=False):
-            self._show_status("polisher is already working", self._last_popup_pos)
+            self._show_status("Polisher is already working…", self._last_popup_pos)
             return
         try:
             self._process(mode_key, menu)
@@ -55,10 +76,26 @@ class App:
             self._show_error(str(exc))
         except Exception as exc:  # never let a hotkey thread die silently
             traceback.print_exc()
-            self._show_error(f"error: {exc}")
+            self._show_error(f"Unexpected error: {exc}")
         finally:
             self._lock.release()
 
+    def trigger_async(self, **kwargs) -> None:
+        """Run trigger() on a worker thread (for the tray icon and `polisher trigger`)."""
+        threading.Thread(target=lambda: self.trigger(**kwargs), daemon=True).start()
+
+    def switch_model(self, provider: str, model: str) -> None:
+        self.cfg.select_model(provider, model)
+        forget = getattr(self.engine, "forget", None)
+        if forget:
+            forget(provider)
+        prewarm = getattr(self.engine, "prewarm", None)
+        if prewarm:
+            prewarm(self.cfg.general)
+        if self.on_model_change:
+            self.on_model_change()
+
+    # -- feedback -----------------------------------------------------------------------
     def _show_error(self, message: str) -> None:
         """Show failures at the popup/menu location instead of the screen corner."""
         show = getattr(self.ui, "show_error", None)
@@ -67,57 +104,121 @@ class App:
         else:  # compatibility with small test/fake UIs
             self.ui.toast(message, 9000)
 
-    def _show_status(self, message: str, pos=None) -> None:
+    def _show_status(self, message: str, pos=None, kind: str = "info") -> None:
         show = getattr(self.ui, "show_status", None)
         if show:
-            show(message, pos or self._last_popup_pos, 2600)
+            try:
+                show(message, pos or self._last_popup_pos, 2600, kind=kind)
+            except TypeError:  # older/fake UIs without the kind argument
+                show(message, pos or self._last_popup_pos, 2600)
         else:
             self.ui.toast(message, 2600)
 
+    # -- menu steps -----------------------------------------------------------------------
     def _pick_choice(self, mode, pos) -> str | None:
         last = self._last_choice.get(mode.key) or mode.default()
         start = mode.choices.index(last) if last in mode.choices else 0
         choice = self.ui.pick(
-            f"{mode.label.lower()} · {mode.choice_label}",
+            f"{mode.label} · {mode.choice_label}",
             [Item(c, c) for c in mode.choices], pos, start=start, allow_custom=True,
         )
         if choice:
             self._last_choice[mode.key] = choice
         return choice
 
+    def _pick_model(self, pos) -> bool:
+        """Model switcher. Returns True if the user picked something."""
+        discovered: dict[str, list[str]] = {}
+        for name in self.cfg.usable_providers():
+            if self.cfg.providers[name].get("kind", name) == "ollama":
+                try:
+                    discovered[name] = self.engine.provider(name).list_models()
+                except Exception:
+                    pass
+        choices = self.cfg.model_choices(discovered)
+        multi = len({p for p, _ in choices}) > 1
+        items = [
+            Item(f"{p}\t{m}", short_model(m), hint=(p if multi else ""))
+            for p, m in choices
+        ]
+        picked = self.ui.pick("Model", items, pos, allow_custom=True,
+                              subtitle="type any model id")
+        if not picked:
+            return False
+        provider, _, model = picked.partition("\t")
+        if not model:  # free text: a model id for the current provider
+            provider, model = self.cfg.provider, picked.strip()
+        self.switch_model(provider, model)
+        self._show_status(f"Now using {short_model(model)} ({provider})", pos, kind="ok")
+        return True
+
+    def _menu_items(self) -> list[Item]:
+        items = [Item(k, m.label.capitalize(), submenu=bool(m.choices))
+                 for k, m in self.cfg.modes.items()]
+        items.append(Item(CUSTOM_PROMPT, "Custom instruction…"))
+        items.append(Item(SWITCH_MODEL, "Model", submenu=True, hint=short_model(self.cfg.model)))
+        return items
+
+    def _ask_custom_prompt(self, pos) -> str | None:
+        recent = [p for p in state.load().get("recent_prompts", []) if isinstance(p, str)]
+        try:
+            prompt = self.ui.ask_prompt(pos, recent=recent)
+        except TypeError:  # older/fake UIs
+            prompt = self.ui.ask_prompt(pos)
+        if prompt and prompt.strip():
+            data = state.load()
+            data["recent_prompts"] = [prompt.strip()] + [p for p in recent if p != prompt.strip()][:7]
+            state.save(data)
+            return prompt.strip()
+        return None
+
+    def _model_for(self, settings: dict) -> str:
+        """The model that will actually run (a per-app profile may pick another provider)."""
+        pcfg = self.cfg.providers.get(settings.get("provider", self.cfg.provider), {})
+        return short_model(str(pcfg.get("model", self.cfg.model)))
+
+    # -- main flow ----------------------------------------------------------------------
     def _process(self, mode_key: str | None, menu: bool) -> None:
         window = get_active_window()
         settings = self.cfg.settings_for(window)
+        prewarm = getattr(self.engine, "prewarm", None)
+        if prewarm:  # opens the TLS connection while we copy and while the user picks
+            prewarm(settings)
         self.hotkeys.wait_for_release()
         previous = clipboard.read()
+        restore_clipboard = True
+        focus_moved = False  # did one of our windows take keyboard focus from the app?
         try:
             text = clipboard.copy_selection()
             if not text.strip():
-                self._show_status("select some text first", self._last_popup_pos)
+                self._show_status("Select some text first", self._last_popup_pos)
                 return
 
             pos = self.ui.pointer()
             self._last_popup_pos = pos
             choice = None
             if menu:
-                items = [Item(k, m.label, submenu=bool(m.choices)) for k, m in self.cfg.modes.items()]
-                items.append(Item("__custom_prompt__", "custom prompt"))
-                mode_key = self.ui.pick("polisher", items, pos)
-                if mode_key is None:
+                focus_moved = True
+                while True:
+                    picked = self.ui.pick("Polisher", self._menu_items(), pos,
+                                          subtitle=short_model(self.cfg.model))
+                    if picked != SWITCH_MODEL:
+                        break
+                    self._pick_model(pos)  # then show the main menu again
+                    settings = self.cfg.settings_for(window)
+                if picked is None:
                     return
-                if mode_key == "__custom_prompt__":
-                    prompt = self.ui.ask_prompt(pos)
-                    if prompt is None or not prompt.strip():
+                if picked == CUSTOM_PROMPT:
+                    prompt = self._ask_custom_prompt(pos)
+                    if prompt is None:
                         return
                     # A one-off instruction is a complete editing action, not a tone/choice.
                     # Keep it as a first-class Mode so it follows the exact same engine,
                     # preview, error-reporting and paste path as built-in actions.
-                    mode = Mode(
-                        key="custom_prompt", label="custom prompt", prompt=prompt.strip(),
-                        suggestions=1,
-                    )
+                    mode = Mode(key="custom_prompt", label="custom instruction",
+                                prompt=prompt, suggestions=1)
                 else:
-                    mode = self.cfg.modes[mode_key]
+                    mode = self.cfg.modes[picked]
                     if mode.choices:
                         choice = self._pick_choice(mode, pos)
                         if choice is None:
@@ -129,46 +230,67 @@ class App:
                 count = settings.get("quick_suggestions", 1)
                 preview = settings.get("quick_preview", False)
 
-            busy_labels = {
-                "polish": "polishing...", "rephrase": "rephrasing...",
-                "translate": "translating...", "compress": "compressing...",
-                "expand": "expanding...", "synonym": "finding synonyms...",
-                "custom_prompt": "applying custom prompt...",
-            }
-            self.ui.show_busy(busy_labels.get(mode.key, f"working on {mode.label}..."), pos)
-            try:
-                options = self.engine.run(
-                    text, mode, settings,
-                    n=(1 if mode.key == "custom_prompt" else count),
-                    choice=choice,
-                )
-                if not options or not any(option.strip() for option in options):
-                    raise EngineError("The model returned an empty result for your custom prompt.")
-            finally:
-                self.ui.hide_busy()
+            label = f"{mode.label} · {choice}" if choice else mode.label
+            while True:
+                options = self._run_engine(text, mode, settings, choice, count, pos)
+                if not preview:
+                    chosen = options[0]
+                    break
+                focus_moved = True
+                try:
+                    chosen = self.ui.review(text, options, label.capitalize(),
+                                            model=self._model_for(settings))
+                except TypeError:  # older/fake UIs without the model argument
+                    chosen = self.ui.review(text, options, label)
+                if chosen is not REGENERATE:
+                    break
 
-            if preview:
-                chosen = self.ui.review(text, options, f"{mode.label} · {choice}" if choice else mode.label)
-            else:
-                chosen = options[0]
             if chosen is None:
-                self._show_status("cancelled — original text kept", pos)
+                self._show_status("Cancelled — original text kept", pos)
+                return
+            if isinstance(chosen, Copy):
+                clipboard.write(chosen.text)
+                restore_clipboard = False
+                self._show_status("Copied to the clipboard", pos, kind="ok")
                 return
             if chosen.strip() == text.strip():
-                self._show_status("no changes suggested — original text kept", pos)
+                self._show_status("No changes suggested — original text kept", pos)
                 return
 
-            # The popup/preview may have taken keyboard focus. Explicitly reactivate the
-            # original application before sending the paste keystroke on every platform.
-            reactivate(window)
-            time.sleep(0.30)
-            clipboard.paste_text(chosen)  # one paste = one undo step in the app
+            if focus_moved:
+                # Our window took keyboard focus: give it back to the original application
+                # before sending the paste keystroke.
+                reactivate(window)
+                time.sleep(0.15)
+            try:
+                clipboard.paste_text(chosen)  # one paste = one undo step in the app
+            except clipboard.PasteUnavailable:
+                restore_clipboard = False  # leave the result for the user to paste
+                self._show_status("Result copied — press Ctrl+V to paste it", pos, kind="ok")
+                return
             if self.history is not None:
                 self.history.add(
                     app=window.app or window.title,
                     mode=f"{mode.key}:{choice}" if choice else mode.key,
-                    provider=settings.get("provider", ""), original=text, result=chosen,
+                    provider=f"{settings.get('provider', '')}:{self._model_for(settings)}",
+                    original=text, result=chosen,
                 )
-            self._show_status("text replaced", pos)
+            self._show_status("Text replaced", pos, kind="ok")
         finally:
-            clipboard.write(previous)
+            if restore_clipboard:
+                clipboard.write(previous)
+
+    def _run_engine(self, text, mode, settings, choice, count, pos) -> list[str]:
+        busy = _BUSY_LABELS.get(mode.key, f"Working on {mode.label}")
+        self.ui.show_busy(f"{busy} with {self._model_for(settings)}…", pos)
+        try:
+            options = self.engine.run(
+                text, mode, settings,
+                n=(1 if mode.key == "custom_prompt" else count),
+                choice=choice,
+            )
+        finally:
+            self.ui.hide_busy()
+        if not options or not any(option.strip() for option in options):
+            raise EngineError("The model returned an empty result.")
+        return options

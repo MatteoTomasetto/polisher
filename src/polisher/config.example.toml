@@ -10,6 +10,8 @@ quick_suggestions = 1      # quick hotkey: exactly one result...
 quick_preview = false      # ...replaced right away (undo with the app's Ctrl+Z / Cmd+Z)
 latex_aware = "auto"       # auto | always | never  (keeps \commands, $math$, \cite{..} untouched)
 history = true             # keep a local log of original/result pairs
+theme = "auto"             # auto (follow the OS) | light | dark
+tray = true                # icon in the system tray / macOS menu bar
 
 [hotkeys]                  # same defaults on Windows, Linux and macOS. "" disables one.
 polish = "ctrl+alt+p"      # quick: medium polish, one result, no questions asked
@@ -18,10 +20,15 @@ menu = "ctrl+alt+m"        # menu: polish, rephrase (tone), translate (language)
 # in most apps; you can still use it ("ctrl+p"). On Windows the key is swallowed so Print
 # will not open; on Linux/macOS it will.
 
+# Switch model at any time from the menu ("Model"), the tray icon, or `polisher model`.
+# `models` lists extra choices offered there; you can also type any model id in the menu.
+
 [providers.anthropic]
-model = "claude-haiku-4-5-20251001"
+model = "claude-haiku-5-5"          # fastest and cheapest; great for polishing
+models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 api_key_env = "ANTHROPIC_API_KEY"   # name of the environment variable holding your key
-# api_key = "sk-..."                # or put it here (not recommended)
+# api_key = "sk-ant-..."            # or put it here (keep this file private)
+# effort = "low"                    # low (default, fastest) | medium | high
 
 [providers.openrouter]               # free hosted models via OpenRouter
 kind = "openai"
@@ -36,7 +43,7 @@ base_url = "https://api.openai.com/v1"
 api_key_env = "OPENAI_API_KEY"
 
 [providers.ollama]                  # fully local, nothing leaves your machine
-model = "llama3.1"
+model = "llama3.1"                  # the menu also lists every model you have pulled
 base_url = "http://localhost:11434"
 
 # --- Modes --------------------------------------------------------------------

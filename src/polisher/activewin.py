@@ -46,35 +46,55 @@ def _windows() -> WindowInfo:
     return WindowInfo(app=app, title=buf.value, window_id=str(hwnd))
 
 
+_MAC_SCRIPT = """
+tell application "System Events"
+    set p to first application process whose frontmost is true
+    set appName to name of p
+    set winName to ""
+    try
+        set winName to name of front window of p
+    end try
+end tell
+return appName & linefeed & winName
+"""
+
+
 def _mac() -> WindowInfo:
-    app = _run([
-        "osascript", "-e",
-        'tell application "System Events" to get name of first application process '
-        "whose frontmost is true",
-    ])
-    title = ""
-    if app:
-        title = _run([
-            "osascript", "-e",
-            f'tell application "System Events" to tell process "{app}" '
-            "to get name of front window",
-        ])
-    return WindowInfo(app=app, title=title)
+    # One osascript launch (they cost ~100 ms each) for both the app and the window title.
+    app, _, title = _run(["osascript", "-e", _MAC_SCRIPT]).partition("\n")
+    return WindowInfo(app=app.strip(), title=title.strip())
 
 
-def _linux() -> WindowInfo:
-    # Needs xdotool (X11). On Wayland this returns an empty WindowInfo.
-    window_id = _run(["xdotool", "getactivewindow"])
-    title = _run(["xdotool", "getactivewindow", "getwindowname"])
-    pid = _run(["xdotool", "getactivewindow", "getwindowpid"])
+def parse_xdotool(output: str) -> WindowInfo:
+    """Parse `xdotool getactivewindow getwindowgeometry --shell getwindowpid getwindowname`."""
+    window_id, pid, title = "", "", ""
+    rest: list[str] = []
+    for line in output.splitlines():
+        if line.startswith("WINDOW="):
+            window_id = line.split("=", 1)[1]
+        elif "=" in line and line.split("=", 1)[0] in ("X", "Y", "WIDTH", "HEIGHT", "SCREEN"):
+            continue
+        else:
+            rest.append(line)
+    if rest and rest[0].strip().isdigit():
+        pid = rest.pop(0).strip()
+    title = "\n".join(rest).strip()
     app = ""
-    if pid.isdigit():
+    if pid:
         try:
             with open(f"/proc/{pid}/comm", encoding="utf-8") as fh:
                 app = fh.read().strip()
         except OSError:
             pass
     return WindowInfo(app=app, title=title, window_id=window_id)
+
+
+def _linux() -> WindowInfo:
+    # Needs xdotool (X11). On Wayland this returns an empty WindowInfo.
+    # One process for id, pid and title (this runs on every hotkey press).
+    out = _run(["xdotool", "getactivewindow", "getwindowgeometry", "--shell",
+                "getwindowpid", "getwindowname"])
+    return parse_xdotool(out) if out else WindowInfo()
 
 
 def get_active_window() -> WindowInfo:
