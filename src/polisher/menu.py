@@ -8,8 +8,9 @@ from dataclasses import dataclass
 class Item:
     value: str
     label: str
-    submenu: bool = False  # shows a "›" hint: picking it opens a second step
-    hint: str = ""         # optional dimmed text on the right (e.g. the current model)
+    submenu: bool = False  # shows a chevron: picking it opens a second step
+    hint: str = ""         # optional dimmed text on the right
+    separator: bool = False  # draw a divider above this item
 
 
 @dataclass(frozen=True)

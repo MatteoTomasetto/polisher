@@ -65,11 +65,9 @@ class Tray:
             return f"{combo.title()}    {text}" if combo else f"(off)    {text}"
 
         def model_items():
-            from .app import short_model
-
             for provider, model in app.cfg.model_choices():
                 yield Item(
-                    f"{short_model(model)}  ({provider})",
+                    f"{model}  ({provider})",
                     lambda _i, _m, p=provider, m=model: app.switch_model(p, m),
                     checked=lambda _i, p=provider, m=model: (app.cfg.provider, app.cfg.model) == (p, m),
                     radio=True,
@@ -86,7 +84,7 @@ class Tray:
             open_path(paths.config_file())
 
         menu = Menu(
-            Item(lambda _i: f"Polisher — {app.cfg.model}", None, enabled=False),
+            Item("Polisher", None, enabled=False),
             Menu.SEPARATOR,
             # Informational: clicking the tray would take focus away from the selected text.
             Item(label("polish selection", "polish"), None, enabled=False),

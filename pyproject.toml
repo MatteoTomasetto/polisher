@@ -33,7 +33,7 @@ polisherw = "polisher.cli:gui_main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-polisher = ["config.example.toml", "assets/*.png"]
+polisher = ["config.example.toml", "assets/*.png", "assets/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

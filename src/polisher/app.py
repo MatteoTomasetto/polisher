@@ -68,7 +68,7 @@ class App:
         if self.paused:
             return
         if not self._lock.acquire(blocking=False):
-            self._show_status("Polisher is already working…", self._last_popup_pos)
+            self._show_status("Polisher is already working", self._last_popup_pos)
             return
         try:
             self._process(mode_key, menu)
@@ -137,26 +137,23 @@ class App:
                     pass
         choices = self.cfg.model_choices(discovered)
         multi = len({p for p, _ in choices}) > 1
-        items = [
-            Item(f"{p}\t{m}", short_model(m), hint=(p if multi else ""))
-            for p, m in choices
-        ]
+        items = [Item(f"{p}\t{m}", m, hint=(p if multi else "")) for p, m in choices]
         picked = self.ui.pick("Model", items, pos, allow_custom=True,
-                              subtitle="type any model id")
+                              subtitle="or type a model id")
         if not picked:
             return False
         provider, _, model = picked.partition("\t")
         if not model:  # free text: a model id for the current provider
             provider, model = self.cfg.provider, picked.strip()
         self.switch_model(provider, model)
-        self._show_status(f"Now using {short_model(model)} ({provider})", pos, kind="ok")
+        self._show_status(f"Now using {model}", pos, kind="ok")
         return True
 
     def _menu_items(self) -> list[Item]:
         items = [Item(k, m.label.capitalize(), submenu=bool(m.choices))
                  for k, m in self.cfg.modes.items()]
-        items.append(Item(CUSTOM_PROMPT, "Custom instruction…"))
-        items.append(Item(SWITCH_MODEL, "Model", submenu=True, hint=short_model(self.cfg.model)))
+        items.append(Item(CUSTOM_PROMPT, "Custom instruction", separator=True))
+        items.append(Item(SWITCH_MODEL, "Change model", submenu=True))
         return items
 
     def _ask_custom_prompt(self, pos) -> str | None:
@@ -200,8 +197,7 @@ class App:
             if menu:
                 focus_moved = True
                 while True:
-                    picked = self.ui.pick("Polisher", self._menu_items(), pos,
-                                          subtitle=short_model(self.cfg.model))
+                    picked = self.ui.pick("Polisher", self._menu_items(), pos)
                     if picked != SWITCH_MODEL:
                         break
                     self._pick_model(pos)  # then show the main menu again
@@ -238,8 +234,7 @@ class App:
                     break
                 focus_moved = True
                 try:
-                    chosen = self.ui.review(text, options, label.capitalize(),
-                                            model=self._model_for(settings))
+                    chosen = self.ui.review(text, options, label.capitalize())
                 except TypeError:  # older/fake UIs without the model argument
                     chosen = self.ui.review(text, options, label)
                 if chosen is not REGENERATE:
@@ -282,7 +277,7 @@ class App:
 
     def _run_engine(self, text, mode, settings, choice, count, pos) -> list[str]:
         busy = _BUSY_LABELS.get(mode.key, f"Working on {mode.label}")
-        self.ui.show_busy(f"{busy} with {self._model_for(settings)}…", pos)
+        self.ui.show_busy(f"{busy}...", pos)
         try:
             options = self.engine.run(
                 text, mode, settings,

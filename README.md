@@ -53,14 +53,23 @@ Download the file for your system from the
 The bundled executable accepts the same commands as `polisher` below
 (e.g. `Polisher.exe doctor`, `Polisher.app/Contents/MacOS/Polisher model`).
 
-### With Python (3.11+)
+### With Python (3.11 or newer)
+
+Linux (Debian/Ubuntu shown; first install the desktop tools):
 
 ```bash
-pipx install git+https://github.com/MatteoTomasetto/polisher
+sudo apt install python3-tk python3-venv xclip xdotool
+git clone https://github.com/MatteoTomasetto/polisher.git ~/polisher
+python3 -m venv ~/polisher/.venv
+~/polisher/.venv/bin/pip install ~/polisher
+mkdir -p ~/.local/bin && ln -sf ~/polisher/.venv/bin/polisher ~/.local/bin/polisher
 ```
 
-`pip install` into a virtual environment works too. On Debian/Ubuntu first run
-`sudo apt install python3-tk xclip xdotool`.
+macOS and Windows work the same way: create a virtual environment, `pip install` the
+cloned folder, and run `polisher` from the environment (`.venv\Scripts\polisher` on Windows).
+Check `python3 --version` first: Python 3.10 and older are not supported.
+
+To update later: `git -C ~/polisher pull && ~/polisher/.venv/bin/pip install ~/polisher`.
 
 ### First run
 
@@ -91,7 +100,7 @@ api_key = "sk-or-v1-YOUR-KEY"      # or set OPENROUTER_API_KEY
 
 **Switching models** does not require editing the file. Use any of:
 
-- **Menu → Model** (`Ctrl+Alt+M`, then choose *Model*). It lists the models of every provider
+- **Menu → Change model** (`Ctrl+Alt+M`, then choose *Change model*). It lists the models of every provider
   you have a key for, every model you have pulled in Ollama, and accepts any model ID you type.
 - **Tray icon → Model**.
 - `polisher model` to list the choices, `polisher model anthropic:claude-sonnet-5-5` to switch,
@@ -220,7 +229,7 @@ prompt = "Rewrite as a friendly, concise email. Keep every fact."
 hotkey = "ctrl+alt+e"
 ```
 
-For one-off requests use **Custom instruction…** in the menu; your recent instructions are
+For one-off requests use **Custom instruction** in the menu; your recent instructions are
 offered as one-click chips.
 
 **LaTeX.** Commands, math, environments, citations, references and comments are replaced by

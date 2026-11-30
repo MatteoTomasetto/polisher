@@ -40,6 +40,19 @@ def build_system(prompt: str, n: int, protected: bool) -> str:
     return "\n".join(lines)
 
 
+def build_user(prompt: str, n: int, payload: str) -> str:
+    """The request itself. The action is repeated here, not only in the system prompt:
+    several free models (OpenRouter's free router picks one at random) ignore system
+    messages, and would otherwise just echo the text back unchanged."""
+    plural = f"{n} different edited versions" if n > 1 else "the edited version"
+    return (
+        f"Action: {prompt}\n"
+        f"Apply the action to the text below and return {plural}, each wrapped in "
+        "<option></option> tags.\n\n"
+        f"<text>\n{payload}\n</text>"
+    )
+
+
 def parse_options(raw: str) -> list[str]:
     found = [m.strip("\n") for m in _OPTION.findall(raw)]
     found = [f for f in found if f.strip()]
@@ -101,11 +114,19 @@ class Engine:
         # Free model endpoints occasionally return an empty response or omit the
         # required option/LaTeX markers. Retry those *application-level* failures
         # rather than making the user invoke the hotkey again.
+        user = build_user(mode.render(choice), n, payload)
         max_attempts = 3
         last_issue = "empty response"
+        unchanged: list[str] = []
         for attempt in range(max_attempts):
             attempt_system = system
-            if attempt:
+            if attempt and unchanged:
+                correction = (
+                    "Your previous answer returned the text unchanged. Apply the action and "
+                    "return an edited version, using the exact <option>...</option> format."
+                )
+                attempt_system = system + "\n\nRETRY INSTRUCTION: " + correction
+            elif attempt:
                 correction = (
                     "Your previous response was unusable (" + last_issue + "). "
                     "Try again. Return only the requested edited text, using the exact "
@@ -116,7 +137,7 @@ class Engine:
                 attempt_system = system + "\n\nRETRY INSTRUCTION: " + correction
             try:
                 raw = provider.complete(
-                    attempt_system, f"<text>\n{payload}\n</text>",
+                    attempt_system, user if not attempt else user + "\n\n" + correction,
                     temperature=temperature, max_tokens=max_tokens
                 )
             except ProviderError as exc:
@@ -134,10 +155,17 @@ class Engine:
                     results.append(final)
             if results:
                 changed = [r for r in results if r.strip() != text.strip()]
-                return (changed or results)[:n]
+                if changed:
+                    return changed[:n]
+                if unchanged:  # asked twice: the text is probably fine as it is
+                    return results[:n]
+                unchanged = results  # retry once, insisting on an edit
+                continue
             last_issue = "response was empty" if not raw.strip() else (
                 "protected LaTeX tokens were missing" if dropped else "no non-empty options found"
             )
 
+        if unchanged:
+            return unchanged[:n]
         hint = " (the response omitted protected LaTeX; all retries failed)" if mapping and dropped else ""
         raise EngineError(f"The model returned nothing usable after {max_attempts} attempts{hint}.")

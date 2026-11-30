@@ -14,17 +14,18 @@ import tkinter.font as tkfont
 from collections.abc import Callable
 from concurrent.futures import Future
 
+from . import fonts
 from .diffview import similarity, word_diff
 from .menu import REGENERATE, Copy, Item
 from .theme import Palette, palette
 
 __all__ = ["UI", "Item"]
 
-# Prefer the platform UI font; fall back to Tk's default.
+# The bundled Inter font first (see fonts.py), then the platform UI font.
 _FONT_CANDIDATES = {
-    "win32": ("Segoe UI Variable Text", "Segoe UI", "Arial"),
-    "darwin": ("SF Pro Text", ".AppleSystemUIFont", "Helvetica Neue"),
-    "linux": ("Inter", "Cantarell", "Ubuntu", "Noto Sans", "Liberation Sans", "DejaVu Sans"),
+    "win32": (fonts.FAMILY, "Segoe UI Variable Text", "Segoe UI", "Arial"),
+    "darwin": (fonts.FAMILY, "SF Pro Text", ".AppleSystemUIFont", "Helvetica Neue"),
+    "linux": (fonts.FAMILY, "Cantarell", "Ubuntu", "Noto Sans", "Liberation Sans", "DejaVu Sans"),
 }
 _MENU_WIDTH = 300
 _MOD = "⌘" if sys.platform == "darwin" else "Ctrl+"  # shortcut modifier shown in hints
@@ -52,6 +53,7 @@ def _words(text: str) -> int:
 class UI:
     def __init__(self, theme: str = "auto") -> None:
         _enable_windows_dpi_awareness()
+        fonts.register()  # must happen before Tk starts and loads its font list
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title("Polisher")
@@ -63,7 +65,10 @@ class UI:
         base = 13 if sys.platform == "darwin" else 11  # macOS points render smaller
         self.font = tkfont.Font(root=self.root, family=family, size=base)
         self.small = tkfont.Font(root=self.root, family=family, size=base - 2)
-        self.heading = tkfont.Font(root=self.root, family=family, size=base, weight="bold")
+        if family == fonts.FAMILY and fonts.HEADING_FAMILY in available:
+            self.heading = tkfont.Font(root=self.root, family=fonts.HEADING_FAMILY, size=base)
+        else:
+            self.heading = tkfont.Font(root=self.root, family=family, size=base, weight="bold")
         self.body_font = tkfont.Font(root=self.root, family=family, size=base + 3)
         self._jobs: queue.Queue = queue.Queue()
         self._busy: tk.Toplevel | None = None
@@ -124,7 +129,22 @@ class UI:
             win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=self.p.border)
+        if sys.platform == "win32":
+            win.after_idle(lambda: self._round_corners(win))
         return win
+
+    @staticmethod
+    def _round_corners(win: tk.Toplevel) -> None:
+        """Windows 11: native rounded corners and shadow for our borderless popups."""
+        try:
+            import ctypes
+
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+            preference = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, 33, ctypes.byref(preference), ctypes.sizeof(preference))  # CORNER_PREFERENCE
+        except Exception:
+            pass  # Windows 10 and older: square corners
 
     @staticmethod
     def _place(win: tk.Toplevel, x: int, y: int) -> None:
@@ -234,7 +254,7 @@ class UI:
             body = tk.Frame(inner, bg=p.bg)
             body.pack(fill="x", padx=6, pady=6)
             tk.Frame(inner, bg=p.border, height=1).pack(fill="x")
-            footer = self._label(inner, "↑↓ move   ↵ select   esc close   type to filter",
+            footer = self._label(inner, "Enter select    Esc close    type to search",
                                  fg=p.muted, font=self.small, anchor="w", padx=14, pady=6)
             footer.pack(fill="x")
             tk.Frame(inner, width=_MENU_WIDTH, height=0, bg=p.bg).pack()  # minimum width
@@ -288,6 +308,8 @@ class UI:
                     self._label(body, "no match", fg=p.muted, anchor="w", padx=14,
                                 pady=6).pack(fill="x")
                 for i, item in enumerate(state["visible"]):
+                    if item.separator and i and not state["query"]:
+                        tk.Frame(body, bg=p.border, height=1).pack(fill="x", padx=8, pady=4)
                     row = tk.Frame(body, bg=p.bg, cursor="hand2")
                     bar = tk.Frame(row, width=3, bg=p.bg)
                     bar.pack(side="left", fill="y")
@@ -366,7 +388,7 @@ class UI:
             self._label(panel, "Custom instruction", font=self.heading, anchor="w").pack(
                 fill="x", padx=20, pady=(16, 2))
             self._label(panel, "Describe what to do with the selected text, "
-                        "e.g. “make it a polite reply”.", fg=p.muted, anchor="w",
+                        "for example: make it a polite reply.", fg=p.muted, anchor="w",
                         justify="left").pack(fill="x", padx=20, pady=(0, 12))
 
             shell = tk.Frame(panel, bg=p.border, padx=1, pady=1)
@@ -486,10 +508,24 @@ class UI:
         self._popups = [win]
         panel = tk.Frame(win, bg=p.bg)
         panel.pack(padx=1, pady=1)
-        icon, color = {"ok": ("✓", p.ok), "error": ("✕", p.error)}.get(kind, ("•", p.accent))
+        color = {"ok": p.ok, "error": p.error}.get(kind, p.accent)
         row = tk.Frame(panel, bg=p.bg)
-        row.pack(fill="x", padx=12, pady=(9, 9 if kind != "error" else 4))
-        self._label(row, icon, fg=color, font=self.heading).pack(side="left", anchor="n")
+        row.pack(fill="x", padx=12, pady=(10, 10 if kind != "error" else 4))
+        # drawn rather than typed: check/cross glyphs are missing from many fonts
+        size = max(16, self.font.metrics("linespace"))
+        icon = tk.Canvas(row, width=size, height=size, bg=p.bg, highlightthickness=0)
+        icon.pack(side="left", anchor="n")
+        m, w = size * 0.2, max(2, size // 9)
+        if kind == "ok":
+            icon.create_line(m, size * 0.52, size * 0.42, size - m * 1.2, size - m, m * 1.2,
+                             fill=color, width=w, capstyle="round", joinstyle="round")
+        elif kind == "error":
+            icon.create_line(m, m, size - m, size - m, fill=color, width=w, capstyle="round")
+            icon.create_line(m, size - m, size - m, m, fill=color, width=w, capstyle="round")
+        else:
+            r = size * 0.18
+            icon.create_oval(size / 2 - r, size / 2 - r, size / 2 + r, size / 2 + r,
+                             fill=color, outline=color)
         self._label(row, message, wraplength=420, justify="left", anchor="w",
                     padx=8).pack(side="left", fill="x")
         if kind == "error":
@@ -627,7 +663,7 @@ class UI:
                     active = i == state["index"]
                     tab.configure(fg=p.accent_fg if active else p.muted,
                                   bg=p.accent if active else p.row)
-                stats.configure(text=f"{_words(original)} → {_words(candidate)} words")
+                stats.configure(text=f"{_words(original)} words before, {_words(candidate)} after")
                 mode_hint.configure(
                     text=f"editable · Shift+Enter new line · {_MOD}D changes" if state["editing"]
                     else f"showing changes · {_MOD}D edit")
@@ -660,7 +696,7 @@ class UI:
             if len(options) > 1:
                 self._label(foot, f"Alt+1–{len(options)} switch", fg=p.muted,
                             font=self.small).pack(side="left")
-            self._button(foot, "Replace  ↵", accept, primary=True).pack(side="right")
+            self._button(foot, "Replace", accept, primary=True).pack(side="right")
             self._button(foot, "Cancel", lambda: close(None)).pack(side="right", padx=(8, 0))
             self._button(foot, "Copy", copy).pack(side="right", padx=(8, 0))
             self._button(foot, "Regenerate", regenerate).pack(side="right", padx=(8, 0))
